@@ -24,6 +24,9 @@ func setup(t *testing.T) (*pgproxy.Proxy, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
+	if p.Dir == "" {
+		return p, fmt.Sprintf("postgres://postgres@%s/tpl_test_pgproxy?sslmode=disable", p.TCPAddr)
+	}
 	return p, fmt.Sprintf("host=%s port=%s user=postgres dbname=tpl_test_pgproxy sslmode=disable", p.Dir, p.Port)
 }
 

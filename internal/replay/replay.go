@@ -281,6 +281,10 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			URL:       fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", cfg.Env.User, px.TCPAddr, db),
 			SocketURL: fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", cfg.Env.User, db, px.Dir, px.Port),
 		}
+		if px.Dir == "" {
+			// No unix socket: all target connection strings use the proxy's TCP listener.
+			dbFor.DSN, dbFor.SocketURL = dbFor.URL, dbFor.URL
+		}
 	}
 	var stub *agentstub.Server
 	if cfg.Model != nil {

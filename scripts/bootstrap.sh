@@ -3,6 +3,7 @@
 # STUTTER_PGHOST puts the socket somewhere else (stutter reads the same
 # variable); the GitHub Action uses it, because a unix socket path may be at
 # most 103 bytes on macOS and the action's own directory can be longer.
+# Set STUTTER_PGHOST=127.0.0.1 for a local TCP-only cluster.
 # Binaries come from the pgserver Python package, installed into .venv with uv,
 # so nothing is installed system-wide and no Docker is needed.
 set -euo pipefail
@@ -34,7 +35,12 @@ EXTDIR="$PGBIN/../share/postgresql/extension"
 cp scripts/pgcrypto-shim/pgcrypto.control scripts/pgcrypto-shim/pgcrypto--1.3.sql "$EXTDIR/"
 
 SOCK="${STUTTER_PGHOST:-$ROOT/.pgsock}"
-mkdir -p "$SOCK"
+if [ "$SOCK" = 127.0.0.1 ]; then
+  SOCKET_OPT="-c unix_socket_directories="
+else
+  mkdir -p "$SOCK"
+  SOCKET_OPT="-k $SOCK"
+fi
 PGPORT="${STUTTER_PGPORT:-54329}"
 echo "$PGPORT" > .pgport
 if [ ! -f .pgdata/PG_VERSION ]; then
@@ -46,7 +52,11 @@ if ! "$PGBIN/pg_ctl" -D .pgdata status >/dev/null 2>&1; then
   # an OS crash. They do not change isolation levels or lock behaviour, which is
   # all stutter's faults depend on.
   "$PGBIN/pg_ctl" -D .pgdata -l .pgdata/server.log -w start -o \
-    "-k $SOCK -p $PGPORT -c listen_addresses=127.0.0.1 -c max_connections=300 \
+    "$SOCKET_OPT -p $PGPORT -c listen_addresses=127.0.0.1 -c max_connections=300 \
      -c fsync=off -c synchronous_commit=off -c full_page_writes=off" >/dev/null
 fi
-echo "postgres ready on $SOCK and 127.0.0.1:$PGPORT"
+if [ "$SOCK" = 127.0.0.1 ]; then
+  echo "postgres ready on 127.0.0.1:$PGPORT"
+else
+  echo "postgres ready on $SOCK and 127.0.0.1:$PGPORT"
+fi

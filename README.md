@@ -94,6 +94,11 @@ make agent-bench # agent mode: every miniagent variant (about 30 min; needs uv)
 ./scripts/fetch-targets.sh && make hunt   # every real target above (about 70 min; needs node, pnpm)
 ```
 
+On systems without unix sockets, export `STUTTER_PGHOST=127.0.0.1` before starting a fresh
+project-local cluster and running stutter. The database and wire proxy then use loopback TCP.
+Keep the default socket transport for large hunts: TCP can exhaust ephemeral ports when services
+open many short-lived connections.
+
 To point stutter at your own service, describe it in a `stutter.json` ([docs/usage.md](docs/usage.md)) and run `stutter record`, then `stutter hunt`. To run it on every push, there is a GitHub Action: [docs/ci.md](docs/ci.md).
 
 ## How it works

@@ -43,13 +43,13 @@ const (
 	cancelRequest = 80877102
 )
 
-// Proxy listens on a unix socket (and optionally TCP) and forwards to the
-// PostgreSQL unix socket upstream.
+// Proxy forwards to the local PostgreSQL socket or loopback TCP listener.
 type Proxy struct {
 	Dir      string // directory holding .s.PGSQL.<port>; use as libpq host
 	Port     string
 	TCPAddr  string // 127.0.0.1:<port>, when TCP is enabled
 	upstream string
+	network  string
 
 	mu      sync.Mutex
 	conns   map[net.Conn]bool
@@ -86,19 +86,28 @@ func (p *Proxy) dropped() <-chan struct{} {
 }
 
 // New starts a proxy to the PostgreSQL socket in upstreamDir/.s.PGSQL.<port>.
+// If upstreamDir is 127.0.0.1, both proxy legs use loopback TCP instead.
 func New(upstreamDir, port string, tcp bool) (*Proxy, error) {
-	dir, err := os.MkdirTemp("", "stp")
-	if err != nil {
-		return nil, err
+	p := &Proxy{Port: port, conns: map[net.Conn]bool{}, window: -1,
+		commits: map[int]int{}, crashed: make(chan struct{}), drop: make(chan struct{})}
+	if upstreamDir == "127.0.0.1" {
+		p.network, p.upstream = "tcp", net.JoinHostPort(upstreamDir, port)
+		tcp = true
+	} else {
+		dir, err := os.MkdirTemp("", "stp")
+		if err != nil {
+			return nil, err
+		}
+		p.Dir = dir
+		p.network, p.upstream = "unix", filepath.Join(upstreamDir, ".s.PGSQL."+port)
+		ul, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL."+port))
+		if err != nil {
+			p.Close()
+			return nil, err
+		}
+		p.lns = append(p.lns, ul)
+		go p.serve(ul)
 	}
-	p := &Proxy{Dir: dir, Port: port, upstream: filepath.Join(upstreamDir, ".s.PGSQL."+port),
-		conns: map[net.Conn]bool{}, window: -1, commits: map[int]int{}, crashed: make(chan struct{}), drop: make(chan struct{})}
-	ul, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL."+port))
-	if err != nil {
-		return nil, err
-	}
-	p.lns = append(p.lns, ul)
-	go p.serve(ul)
 	if tcp {
 		tl, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -205,7 +214,9 @@ func (p *Proxy) Close() {
 		l.Close()
 	}
 	p.DropConns()
-	os.RemoveAll(p.Dir)
+	if p.Dir != "" {
+		os.RemoveAll(p.Dir)
+	}
 }
 
 func (p *Proxy) track(c net.Conn, on bool) {
@@ -249,7 +260,7 @@ func (p *Proxy) handle(client net.Conn) {
 		_ = code == cancelRequest
 		break
 	}
-	server, err := net.Dial("unix", p.upstream)
+	server, err := net.Dial(p.network, p.upstream)
 	if err != nil {
 		return
 	}

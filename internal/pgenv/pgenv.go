@@ -24,7 +24,7 @@ type Env struct {
 }
 
 // FromRepo finds the socket started by scripts/bootstrap.sh. STUTTER_PGHOST
-// overrides it.
+// overrides it; use 127.0.0.1 for a local TCP-only cluster.
 func FromRepo(root string) (*Env, error) {
 	host := os.Getenv("STUTTER_PGHOST")
 	if host == "" {
@@ -55,7 +55,7 @@ func FromRepo(root string) (*Env, error) {
 	return e, nil
 }
 
-// DSN is a libpq keyword string over the unix socket.
+// DSN is a libpq keyword string over the configured transport.
 func (e *Env) DSN(db string) string {
 	return fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=disable", e.SocketDir, e.Port, e.User, db)
 }
@@ -70,6 +70,9 @@ func (e *Env) URL(db string) string {
 // many short-lived connections should use it: on TCP, killed processes leave
 // thousands of TIME_WAIT sockets and exhaust ephemeral ports.
 func (e *Env) SocketURL(db string) string {
+	if e.SocketDir == "127.0.0.1" {
+		return e.URL(db)
+	}
 	return fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", e.User, db, e.SocketDir, e.Port)
 }
 
