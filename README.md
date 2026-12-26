@@ -1,4 +1,4 @@
-# stutter
+# Service Fault Replay
 
 stutter finds retry bugs in HTTP services backed by PostgreSQL: double charges, webhooks applied twice or out of order, and work lost when a process dies between two commits. Its [agent mode](docs/agents.md) does the same for LLM agent apps: a refund an agent issues twice when an approval is double-clicked, or never when the process dies after the approval.
 
