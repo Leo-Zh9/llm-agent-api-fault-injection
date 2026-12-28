@@ -13,7 +13,7 @@
 set -euo pipefail
 # The installs and builds below run third-party code: drop credentials first.
 for name in $(compgen -e); do
-  case "$name" in
+  case "$(printf %s "$name" | tr a-z A-Z)" in
     ANTHROPIC_* | OPENAI_* | *_KEY | *_KEY_ID | *_APIKEY | *_TOKEN | *_PAT | *_SECRET | *_PASSWORD | *_PASSWD | *_CREDENTIALS | \
       API_KEY | TOKEN | PASSWORD | PGPASSWORD | SSH_AUTH_SOCK | KUBECONFIG | NETRC) unset "$name" ;;
   esac
