@@ -39,7 +39,7 @@ Crash points are numbered by arrival, so their number and meaning can vary with 
 
 ## Trials
 
-Scripted: 10 per task and variant. Live: 10 per task. No trial is dropped or repeated because of its outcome. A run that ends in a tool error (no verdict) is counted and reported, not retried.
+Scripted: 10 per task for the correct apps, 3 for each seeded bug. Live: 10 per task. No trial is dropped or repeated because of its outcome. A run that ends in a tool error (no verdict) is counted and reported, not retried.
 
 ## Metrics
 
@@ -76,4 +76,4 @@ Live runs stay under 20 USD in total, enforced by the proxy's ledger. The estima
 
 ## Changes
 
-None.
+- After a one-trial smoke run of the inventory task: seeded bugs get 3 trials instead of 10 in scripted mode. Ten would have taken over an hour, and the bugs are deterministic controls whose 10-of-10 detection is tested separately in `internal/explore/env_test.go`. A "Wrong state" count was added next to the duplicate and missing counts.
