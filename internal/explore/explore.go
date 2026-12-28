@@ -196,7 +196,7 @@ func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outco
 	o.Diff = oracle.Diff(base, res.Canon)
 	o.Failed = o.Fired && len(o.Diff) > 0
 	if o.Fired {
-		o.Violations = r.Normal(s.Seqs).Faulted(res.Report.Violations)
+		o.Violations = r.Normal(s.Seqs).Faulted(res.Report)
 	}
 	return o
 }

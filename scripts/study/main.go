@@ -53,6 +53,8 @@ const (
 	notFired  = "not fired"
 	diverged  = "diverged"
 	failed    = "error"
+	// A faulted run with no fault-free state to compare with is not judged.
+	noBaseline = "no baseline"
 )
 
 type run struct {
@@ -89,6 +91,7 @@ type Cell struct {
 	NotFired  int     `json:"not_fired"`
 	Diverged  int     `json:"diverged"`
 	Errors    int     `json:"errors"`
+	Unmatched int     `json:"no_baseline"`
 	Seconds   float64 `json:"seconds"`
 	// PerTrial is correct/judged in each trial.
 	PerTrial []string `json:"correct_per_trial"`
@@ -211,9 +214,17 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 		count(base)
 		runs := []run{judge("fault-free", "none", base, base)}
 
-		// Without a clean observation there is no fault list to run.
-		cs, err := r.CrashFaults(ctx, cfg.KeyHeader)
-		if err != nil {
+		// Without a fault-free state there is nothing to judge a faulted run
+		// against, and without a clean observation no fault list to run.
+		var cs explore.CrashSpace
+		if usable(base) {
+			cs, err = r.CrashFaults(ctx, cfg.KeyHeader)
+		}
+		if !usable(base) {
+			for _, arm := range []replay.FaultType{replay.Lost, replay.Concurrent, replay.Crash} {
+				runs = append(runs, judge(string(arm), "not run", replay.Result{}, base))
+			}
+		} else if err != nil {
 			log.Printf("%s %s trial %d: no faulted runs: %v", task, variant, trial, err)
 			runs = append(runs, run{Arm: "lost", Fault: "observation", Verdict: failed, Error: err.Error()})
 		} else {
@@ -233,6 +244,7 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 		env.Drop(ctx, tpl)
 
 		tally := map[string][2]int{}
+		modelFailed := map[string]bool{}
 		for _, x := range runs {
 			c := seen[x.Arm]
 			if c == nil {
@@ -241,7 +253,12 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 				res.Cells = append(res.Cells, c)
 			}
 			add(c, x)
-			sigs[x.Arm][x.Fault] = append(sigs[x.Arm][x.Fault], x.sig())
+			if x.modelFailure() {
+				modelFailed[x.Arm] = true
+			}
+			if x.Verdict != noBaseline {
+				sigs[x.Arm][x.Fault] = append(sigs[x.Arm][x.Fault], x.sig())
+			}
 			t := tally[x.Arm]
 			if x.Verdict == correct {
 				t[0]++
@@ -254,6 +271,9 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 		}
 		for arm, t := range tally {
 			seen[arm].PerTrial = append(seen[arm].PerTrial, fmt.Sprintf("%d/%d", t[0], t[1]))
+		}
+		for arm := range modelFailed {
+			seen[arm].Model++ // trials, not runs
 		}
 		u.Distinct = len(prompts)
 		for _, n := range prompts {
@@ -304,9 +324,21 @@ func recorded(path string) (n int, usd float64) {
 	return n, usd
 }
 
+// usable: the run reached a final state that others can be compared with.
+func usable(x replay.Result) bool { return x.Err == nil && x.ModelMisses == 0 }
+
+// modelFailure: the run's model made a wrong tool choice.
+func (r run) modelFailure() bool {
+	return (r.Verdict == correct || r.Verdict == incorrect) && (len(r.Deviations) > 0 ||
+		slices.ContainsFunc(r.Violations, func(v check.Violation) bool { return v.Source == check.FromModel }))
+}
+
 func judge(arm, fault string, x, base replay.Result) run {
 	o := run{Arm: arm, Fault: fault, Completed: x.Completed, Seconds: x.Took.Seconds()}
 	switch {
+	case arm != "fault-free" && !usable(base):
+		o.Verdict = noBaseline
+		return o
 	case x.Err != nil:
 		o.Verdict, o.Error = failed, x.Err.Error()
 		return o
@@ -321,10 +353,8 @@ func judge(arm, fault string, x, base replay.Result) run {
 	if arm == "fault-free" {
 		o.Violations, o.Deviations = x.Report.Normal(), x.Report.Deviations
 	} else {
-		o.Violations = base.Report.Faulted(x.Report.Violations)
-		if base.Err == nil && base.ModelMisses == 0 {
-			same = len(oracle.Diff(base.Canon, x.Canon)) == 0
-		}
+		o.Violations = base.Report.Faulted(x.Report)
+		same = len(oracle.Diff(base.Canon, x.Canon)) == 0
 	}
 	o.Verdict = correct
 	if !x.Completed || len(o.Violations) > 0 || !same {
@@ -346,6 +376,9 @@ func add(c *Cell, x run) {
 	case failed:
 		c.Errors++
 		return
+	case noBaseline:
+		c.Unmatched++
+		return
 	}
 	c.Judged++
 	if x.Completed {
@@ -365,9 +398,6 @@ func add(c *Cell, x run) {
 	}
 	if has(check.Missing, check.Lost) {
 		c.Missing++
-	}
-	if len(x.Deviations) > 0 || slices.ContainsFunc(x.Violations, func(v check.Violation) bool { return v.Source == check.FromModel }) {
-		c.Model++
 	}
 }
 
@@ -393,14 +423,14 @@ func report(r *Results) string {
 	if r.Mode == "scripted" {
 		b.WriteString("These are scripted-mode results. The model's choices are fixed, so they measure the apps and the harness and say nothing about how any model behaves.\n\n")
 	}
-	b.WriteString("| Task | Variant | Arm | Completed | Final state correct (95% Wilson) | Duplicate | Missing | Wrong state | Model failures | Not fired / diverged / error | s per correct run | Stable schedules |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Task | Variant | Arm | Completed | Final state correct (95% Wilson) | Duplicate | Missing | Wrong state | Trials with a model failure | Not fired / diverged / error / no baseline | s per correct run | Stable schedules |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, c := range r.Cells {
 		per := "none correct"
 		if c.Correct > 0 {
 			per = fmt.Sprintf("%.1f", c.Seconds/float64(c.Correct))
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %d/%d | %s | %d | %d | %d | %d | %d / %d / %d | %s | %d/%d |\n", c.Task, c.Variant, c.Arm,
-			c.Completed, c.Judged, wilson(c.Correct, c.Judged), c.Duplicate, c.Missing, c.Wrong, c.Model, c.NotFired, c.Diverged, c.Errors, per, c.Stable, c.Schedules)
+		fmt.Fprintf(&b, "| %s | %s | %s | %d/%d | %s | %d | %d | %d | %d | %d / %d / %d / %d | %s | %d/%d |\n", c.Task, c.Variant, c.Arm,
+			c.Completed, c.Judged, wilson(c.Correct, c.Judged), c.Duplicate, c.Missing, c.Wrong, c.Model, c.NotFired, c.Diverged, c.Errors, c.Unmatched, per, c.Stable, c.Schedules)
 	}
 	b.WriteString("\nFor the faulted arms, \"final state correct\" is recovery success.\n\n## Model calls per trial, correct variant\n\n")
 	b.WriteString("| Task | Calls in all runs | Distinct prompts | Bytes of the distinct prompts | Model cost per correct run | Wall seconds per trial (median, range) |\n|---|---|---|---|---|---|\n")

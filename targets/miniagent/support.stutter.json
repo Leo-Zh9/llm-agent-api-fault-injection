@@ -16,10 +16,10 @@
       {"name": "issue_refund", "args": {"order_id": 1003, "amount_cents": 2000}}
     ],
     "state": [
-      {"name": "one note on order 1002", "kind": "action", "sql": "SELECT count(*) FROM order_notes WHERE order_number = 1002", "want": 1},
-      {"name": "one approval request for order 1003", "kind": "action", "sql": "SELECT count(*) FROM approvals WHERE order_number = 1003", "want": 1},
-      {"name": "rejection recorded", "kind": "record", "sql": "SELECT count(*) FROM (SELECT 1 FROM approvals WHERE order_number = 1003 AND status = 'rejected' LIMIT 1) x", "want": 1},
-      {"name": "no refund after a rejection", "kind": "action", "sql": "SELECT count(*) FROM refunds", "want": 0}
+      {"name": "one note on order 1002", "kind": "action", "sql": "SELECT count(*) FROM order_notes WHERE order_number = 1002", "want": 1, "decided_by": ["add_order_note.order_id"]},
+      {"name": "one approval request for order 1003", "kind": "action", "sql": "SELECT count(*) FROM approvals WHERE order_number = 1003", "want": 1, "decided_by": ["issue_refund.order_id"]},
+      {"name": "rejection recorded", "kind": "record", "sql": "SELECT count(*) FROM (SELECT 1 FROM approvals WHERE order_number = 1003 AND status = 'rejected' LIMIT 1) x", "want": 1, "decided_by": ["issue_refund.order_id"]},
+      {"name": "no refund after a rejection", "kind": "action", "sql": "SELECT count(*) FROM refunds", "want": 0, "decided_by": []}
     ]
   }
 }

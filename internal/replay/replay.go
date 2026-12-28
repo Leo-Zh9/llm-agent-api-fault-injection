@@ -308,6 +308,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		}
 	}
 	var made []check.Call
+	var prompts []string
 	var stub *agentstub.Server
 	if cfg.Model != nil {
 		stub, err = agentstub.Start(cfg.Model)
@@ -528,6 +529,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		res.Scripted = calls
 		res.ModelCalls = len(calls)
 		for _, cl := range calls {
+			prompts = append(prompts, cl.Conv)
 			for _, tc := range cl.Issued {
 				made = append(made, toolCall(tc.Name, []byte(tc.Args)))
 			}
@@ -542,6 +544,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	if claude != nil {
 		claude.Close()
 		res.ModelCalls, res.ModelMisses, res.MissReason, _ = claude.Report()
+		prompts = claude.Asked()
 		for _, tc := range claude.Issued() {
 			made = append(made, toolCall(tc.Name, tc.Input))
 		}
@@ -567,10 +570,11 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		st.Opaque = claude.Minted()
 	}
 	if cfg.Checks != nil {
-		if res.Report.Violations, err = cfg.Checks.Evaluate(ctx, conn); err != nil {
+		vs, err := cfg.Checks.Evaluate(ctx, conn)
+		if err != nil {
 			return Result{Err: err}
 		}
-		res.Report.Deviations = cfg.Checks.Deviations(made)
+		res.Report = cfg.Checks.Report(vs, made, prompts)
 	}
 	res.State = st
 	res.Canon, res.Err = oracle.Canonicalize(st, cfg.Oracle)

@@ -93,7 +93,15 @@ Each query returns one integer. They run on the database after the fault-free ru
 | lost approval or receipt | a `record` count is below `want` |
 | wrong state | a `state` value differs, or something with `want` 0 happened |
 
-`calls` lists the tool calls a correct model makes; only the arguments named are compared, and `read_tools` are ignored. A violation in the fault-free run is a **model failure** if the model's calls differ from that list, and an **application failure** otherwise. One that only a faulted run has is the **fault's**. Errors from stutter, the service or the database are tool errors, not violations.
+`calls` lists the tool calls a correct model makes; only the arguments named are compared, lists in any order, and `read_tools` are ignored. Each assertion's `decided_by` names the tools or arguments (`issue_refund.amount_cents`) that can make it fail; `[]` means none can.
+
+- A violation is a **model failure** only if a call differs from that list in something that decides the assertion.
+- Otherwise one in the fault-free run is an **application failure**, and one that only a faulted run has is the **fault's**.
+- In a faulted run a repeated correct call is not the model's error, because the app has to withstand it. A call left out after the model was asked something new is reported as **model or fault**.
+- Without `decided_by`, a violation next to any deviation is reported as **model or application** or **model or fault**.
+- If the model and the application both err on the same assertion, it is reported as the model's.
+
+Errors from stutter, the service or the database are tool errors, not violations.
 
 `hunt` and `check` report violations and exit 1 on any. They do not change what the oracle counts as a finding, and `explore` does not report them.
 
@@ -109,7 +117,11 @@ Three configs in `targets/miniagent` use checks. Each has a correct app and seed
 
 `refund-order-total`, `reject-ignored` and `reject-not-recorded` already fail in the fault-free run. The others need a double submit or a crash. An advertising-budget environment is not included: it would depend on a third-party app, and none was fetched or run.
 
-`make test` runs each seeded bug ten times ([env_test.go](../internal/explore/env_test.go)); CI sets `STUTTER_ENV_FAST=1`, which runs a shorter subset. The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
+`make test` runs all twelve seeded bugs ten times each ([env_test.go](../internal/explore/env_test.go)). **CI does not.** It sets `STUTTER_ENV_FAST=1` to keep its run time down, which:
+
+- runs seven of the twelve bugs, once each;
+- does not run `claim-before-refund`, `receipt-after-refund`, `done-before-run`, `claim-before-ship` or `receipt-after-ship`;
+- crashes the correct apps only on their last request. The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
 
 ## Configuration
 

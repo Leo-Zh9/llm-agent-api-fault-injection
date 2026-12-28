@@ -169,6 +169,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown webhooks.signing %q", path, c.Webhooks.Signing)
 	}
 	if c.Model != nil {
+		if v := os.Getenv("STUTTER_MODEL_MODE"); v != "" && c.Model.Script == "" {
+			c.Model.Mode = v
+		}
 		if err := c.loadModel(); err != nil {
 			return nil, fmt.Errorf("%s: model: %w", path, err)
 		}

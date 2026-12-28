@@ -38,15 +38,78 @@ func TestDeviations(t *testing.T) {
 	}
 }
 
-func TestAttribution(t *testing.T) {
-	v := Violation{Check: "c", Got: 2, Want: 1}
-	r := Report{Violations: []Violation{v}, Deviations: []string{"x"}}
-	got := r.Faulted([]Violation{v, {Check: "d"}})
-	if s := []string{got[0].Source, got[1].Source}; !slices.Equal(s, []string{FromModel, FromFault}) {
-		t.Errorf("sources %v", s)
+// The assertions of a refund: which of the model's arguments decide each.
+func refundSpec() *Spec {
+	return &Spec{
+		State: []Assertion{
+			{Name: "amount", DecidedBy: []string{"refund.amount"}},
+			{Name: "receipt", DecidedBy: []string{"refund.order"}},
+			{Name: "unapproved", DecidedBy: []string{}},
+			{Name: "unannotated"},
+		},
+		ReadTools: []string{"look"},
+		Calls:     []Call{{Name: "refund", Args: map[string]any{"order": 3, "amount": 20}}},
 	}
-	r.Deviations = nil
-	if r.Normal()[0].Source != FromApp {
-		t.Errorf("want the application's, got %v", r.Normal())
+}
+
+func refund(order, amount float64) Call {
+	return Call{Name: "refund", Args: map[string]any{"order": order, "amount": amount}}
+}
+
+func broken(names ...string) (out []Violation) {
+	for _, n := range names {
+		out = append(out, Violation{Check: n, Got: 1})
+	}
+	return out
+}
+
+func sources(vs []Violation) (out []string) {
+	for _, v := range vs {
+		out = append(out, v.Source)
+	}
+	return out
+}
+
+// A wrong argument takes the blame only for what that argument decides: an
+// application bug next to it stays the application's.
+func TestAttributionFaultFree(t *testing.T) {
+	all := broken("amount", "receipt", "unapproved", "unannotated")
+	got := sources(refundSpec().Report(all, []Call{refund(3, 88)}, nil).Normal())
+	want := []string{FromModel, FromApp, FromApp, FromModelOrApp}
+	if !slices.Equal(got, want) {
+		t.Errorf("wrong amount: %v, want %v", got, want)
+	}
+	got = sources(refundSpec().Report(all, nil, nil).Normal())
+	want = []string{FromModel, FromModel, FromApp, FromModelOrApp}
+	if !slices.Equal(got, want) {
+		t.Errorf("no call: %v, want %v", got, want)
+	}
+}
+
+func TestAttributionFaulted(t *testing.T) {
+	s := refundSpec()
+	normal := s.Report(nil, []Call{refund(3, 20)}, []string{"a", "b"})
+	all := broken("amount", "receipt", "unapproved")
+	for name, c := range map[string]struct {
+		made    []Call
+		prompts []string
+		want    []string
+	}{
+		"same calls":              {[]Call{refund(3, 20)}, []string{"a", "b"}, []string{FromFault, FromFault, FromFault}},
+		"a re-run repeats a call": {[]Call{refund(3, 20), refund(3, 20)}, []string{"a", "b"}, []string{FromFault, FromFault, FromFault}},
+		"a new wrong choice":      {[]Call{refund(3, 20), refund(3, 88)}, []string{"a", "c"}, []string{FromModel, FromFault, FromFault}},
+		"declined when asked":     {nil, []string{"a", "c"}, []string{FromModelOrFault, FromModelOrFault, FromFault}},
+		"never asked":             {nil, []string{"a"}, []string{FromFault, FromFault, FromFault}},
+	} {
+		if got := sources(normal.Faulted(s.Report(all, c.made, c.prompts))); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestDeviationsIgnoreListOrder(t *testing.T) {
+	s := Spec{Calls: []Call{{Name: "ship", Args: map[string]any{"items": []any{"a", "b"}}}}}
+	if d := s.Deviations([]Call{{Name: "ship", Args: map[string]any{"items": []any{"b", "a"}}}}); d != nil {
+		t.Errorf("reordered items: %v", d)
 	}
 }

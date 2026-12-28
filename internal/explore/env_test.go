@@ -17,8 +17,9 @@ import (
 )
 
 // STUTTER_ENV_FAST=1 (set in CI) shortens these tests: each seeded bug runs
-// once instead of ten times, only one crash bug is swept, and the correct apps
-// are crashed only on their last request, the one that answers the approval.
+// once instead of ten times, five of the six crash bugs are skipped (7 of 12
+// bugs run), and the correct apps are crashed only on their last request, the
+// one that answers the approval.
 var fast = os.Getenv("STUTTER_ENV_FAST") == "1"
 
 func trials() int {

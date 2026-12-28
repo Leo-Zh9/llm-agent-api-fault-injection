@@ -92,10 +92,22 @@ Assumptions: claude-haiku-5-5 at the prices in `internal/modelproxy/price.go` (0
 |---|---|---|
 | Expected | 130 | about 0.05 USD |
 | Model takes three times as many distinct steps | 400 | about 0.16 USD |
-| Nothing reused and calls twice as large | 3,500 | about 2.50 USD |
+| Nothing reused and calls twice as large | 3,500 | about 2.80 USD |
 
 All are under the 20 USD limit. The token counts are not measured.
 
 ## Changes
 
 - After a one-trial smoke run of the inventory task: seeded bugs get 3 trials instead of 10 in scripted mode. Ten would have taken over an hour, and the bugs are deterministic controls whose 10-of-10 detection is tested separately in `internal/explore/env_test.go`. A "Wrong state" count was added next to the duplicate and missing counts.
+
+### Amendment, 2026-12-28, after review
+
+All before any live call. The sections above are unchanged except for one corrected figure.
+
+- Estimate: the last row read about 2.50 USD. The stated assumptions give 2.80 (3,500 calls of 3,000 input and 1,000 output tokens).
+- The refund and support requests now state the amount, 2000 cents. They did not, while the checks required it and the live system prompt asks for the whole total unless an amount is given.
+- A faulted run whose trial has no usable fault-free run (a tool error or a divergence) is not judged. It is not run, and is counted as "no baseline", one per arm.
+- "Model failures" counts trials in every arm, as the metric says. In a faulted arm it is the trials with at least one run that had a model failure.
+- Attribution: a violation is the model's only if a differing call decides that assertion, in faulted runs as well ([docs/agents.md](../../docs/agents.md#state-checks)).
+- Inventory also checks that each ordered item and quantity is on a shipment line.
+- `-mode` is no longer overridden by `STUTTER_MODEL_MODE`.

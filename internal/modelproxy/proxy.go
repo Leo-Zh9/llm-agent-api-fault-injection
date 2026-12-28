@@ -251,6 +251,15 @@ type Session struct {
 	// thinking no longer matches the history the service sends back.
 	rewritten bool
 	issued    []ToolCall
+	asked     []string
+}
+
+// Asked returns the match key of every request seen: equal keys are the same
+// prompt.
+func (s *Session) Asked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.asked...)
 }
 
 // Issued returns the tool calls of every reply served, in order.
@@ -365,6 +374,9 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stream, _ := req["stream"].(bool)
 	key, values := matchKey(req, s.p.opts.Normalize, s.bands, time.Now())
+	s.mu.Lock()
+	s.asked = append(s.asked, key)
+	s.mu.Unlock()
 	entry, release := s.p.claim(key)
 	if entry != nil {
 		s.p.count(func(st *Stats) { st.Cached++ })
