@@ -74,6 +74,28 @@ Proportions are given as k of n with a 95% Wilson interval. Time is given as med
 
 Live runs stay under 20 USD in total, enforced by the proxy's ledger. The estimate is made from the scripted run before any live call.
 
+## Estimate of the live study
+
+Made after the scripted run ([results](results/scripted/RESULTS.md)), before any live call.
+
+| Task | Model calls per trial, all runs | Distinct prompts per trial |
+|---|---|---|
+| refund | 75-77 | 4 |
+| support | 195-199 | 5 |
+| inventory | 74-77 | 4 |
+
+A recording pays once per distinct prompt, so 10 trials of the three correct apps need about 130 paid calls if the model takes the scripted steps.
+
+Assumptions: claude-haiku-5-5 at the prices in `internal/modelproxy/price.go` (0.10 USD per million input tokens, 0.50 per million output); no prompt caching; about 1,500 input tokens per call (the scripted requests are 1,200 to 1,400 bytes, to which the tool-use system prompt and the longer system prompt are added) and 500 output tokens.
+
+| Case | Calls | Cost |
+|---|---|---|
+| Expected | 130 | about 0.05 USD |
+| Model takes three times as many distinct steps | 400 | about 0.16 USD |
+| Nothing reused and calls twice as large | 3,500 | about 2.50 USD |
+
+All are under the 20 USD limit. The token counts are not measured.
+
 ## Changes
 
 - After a one-trial smoke run of the inventory task: seeded bugs get 3 trials instead of 10 in scripted mode. Ten would have taken over an hour, and the bugs are deterministic controls whose 10-of-10 detection is tested separately in `internal/explore/env_test.go`. A "Wrong state" count was added next to the duplicate and missing counts.
