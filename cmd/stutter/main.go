@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Leo-Zh9/stutter/internal/agentstub"
 	"github.com/Leo-Zh9/stutter/internal/bench"
 	"github.com/Leo-Zh9/stutter/internal/config"
 	"github.com/Leo-Zh9/stutter/internal/explore"
@@ -33,7 +32,7 @@ const usage = `stutter: find retry bugs by replaying traffic under faults
   stutter hunt    -config stutter.json [-out DIR] [-env K=V,...]   every single fault, shrink, report, curl repros
   stutter check   -config stutter.json -fault 'crash(#3@commit2)' [-env K=V,...] [-n N]
                   one schedule against the fault-free run: fired, diverged, diff
-  stutter model   -config stutter.json   serve the scripted model until killed; prints its base URL
+  stutter model   -config stutter.json   serve the config's model until killed; prints its base URL
   stutter bench   [-config targets/minipay/stutter.json] [-out results]
 
 In WORKLOAD, {proxy} is replaced with the recording proxy's base URL.
@@ -98,16 +97,12 @@ func record(ctx context.Context, root string, args []string) {
 	must(err)
 	defer env.Drop(ctx, db)
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
-	if cfg.Script() != nil {
-		stub, err := agentstub.Start(cfg.Script())
+	modelDone := func() error { return nil }
+	if cfg.Model != nil {
+		url, done, err := cfg.StartModel(tpl)
 		must(err)
-		defer stub.Close()
-		dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
-		defer func() {
-			if n := stub.Misses(); n > 0 {
-				fmt.Fprintf(os.Stderr, "warning: %d model calls left the script; the trace will not replay\n", n)
-			}
-		}()
+		modelDone = done
+		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, cfg.Spec(extra), dbFor)
 	must(err)
@@ -124,7 +119,18 @@ func record(ctx context.Context, root string, args []string) {
 	cmd := exec.Command(workload[0], workload[1:]...)
 	cmd.Env = target.InheritedEnv()
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	must(cmd.Run())
+	err = cmd.Run()
+	// Waits for replies still being paid for.
+	proc.Stop()
+	modelErr := modelDone()
+	modelSummary(cfg)
+	if modelErr != nil && cfg.Proxy() != nil {
+		fail("model: " + modelErr.Error())
+	}
+	if modelErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v; the trace will not replay\n", modelErr)
+	}
+	must(err)
 	entries := rec.Entries()
 	must(trace.Write(*out, entries))
 	fmt.Printf("recorded %d requests to %s\n", len(entries), *out)
@@ -156,6 +162,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	rc.Barrier = !*noBarrier
 	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed}
 	must(r.CheckStable(ctx))
+	defer modelSummary(cfg)
 	sp := cfg.Space()
 	for _, rule := range cfg.RetryRules {
 		if rule.Resume != nil { // approvals are faulted only where an interrupt was observed pending
@@ -186,6 +193,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 		fmt.Printf("no fault changed the final state in %d runs (%d fired, %d did not fire, %d diverged)\n", len(outs), fired, len(outs)-fired-diverged, diverged)
 		return
 	}
+	modelSummary(cfg)
 	fmt.Printf("run %d of %d changed the final state; shrinking\n", idx+1, len(scheds))
 	min, st := r.Shrink(ctx, outs[idx].Schedule, 3)
 	fmt.Printf("shrunk %d -> %d elements (%d candidates)\n\n", st.ElementsBefore, st.ElementsAfter, st.Candidates)
@@ -244,6 +252,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed}
 	say := func(s string) { fmt.Fprintln(os.Stderr, "hunt:", s) }
 	res, err := hunt.Run(ctx, cfg, r, *out, !*noCrash, say)
+	modelSummary(cfg)
 	must(err)
 	for i := range res.Findings {
 		if needsProxy(res.Findings[i].Minimal) {
@@ -296,11 +305,16 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	for i := 0; i < *n; i++ {
 		o := r.Check(ctx, replay.Full(tr, faults...), *seed+int64(i))
 		if o.Err != "" {
+			modelSummary(cfg)
 			fail(o.Err)
 		}
 		fmt.Printf("run %d: fired=%v diverged=%v failed=%v\n", i+1, o.Fired, o.Diverged, o.Failed)
 		if len(o.Why) > 0 {
-			fmt.Printf("  not fired: %s\n", strings.Join(o.Why, "; "))
+			label := "not fired"
+			if o.Diverged {
+				label = "diverged"
+			}
+			fmt.Printf("  %s: %s\n", label, strings.Join(o.Why, "; "))
 		}
 		if o.Failed {
 			failed++
@@ -309,25 +323,30 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 		}
 	}
+	modelSummary(cfg)
 	if failed > 0 {
 		os.Exit(1)
 	}
 }
 
-// modelCmd serves a config's scripted model, so a finding's repro.sh can be
-// run by hand against a service started with OPENAI_BASE_URL set to it.
+// modelSummary reports what the Claude proxy did and spent.
+func modelSummary(cfg *config.Config) {
+	if p := cfg.Proxy(); p != nil {
+		fmt.Fprintln(os.Stderr, p.Summary())
+	}
+}
+
+// modelCmd serves a config's model, so a finding's repro.sh can be
+// run by hand against a service started with its model base URL set to it.
 func modelCmd(args []string) {
 	fs := flag.NewFlagSet("model", flag.ExitOnError)
-	cfgPath := fs.String("config", "stutter.json", "target config with a model script")
+	cfgPath := fs.String("config", "stutter.json", "target config with a model")
 	fs.Parse(args)
 	cfg, err := config.Load(*cfgPath)
 	must(err)
-	if cfg.Script() == nil {
-		fail("the config has no model script")
-	}
-	stub, err := agentstub.Start(cfg.Script())
+	url, _, err := cfg.StartModel("")
 	must(err)
-	fmt.Println(stub.URL)
+	fmt.Println(url)
 	select {}
 }
 

@@ -34,7 +34,7 @@ type Runner struct {
 type Outcome struct {
 	Schedule replay.Schedule `json:"schedule"`
 	Fired    bool            `json:"fired"` // every fault in the schedule fired
-	// Diverged: a scripted model was asked something its script does not
+	// Diverged: the model was asked something its script or recording does not
 	// cover, in this run or in its baseline. Like a fault that did not
 	// fire, it is never a pass and never a failure.
 	Diverged bool              `json:"diverged,omitempty"`
@@ -60,10 +60,11 @@ func (r *Runner) count() {
 	r.mu.Unlock()
 }
 
-// ErrDiverged marks a baseline whose conversation left the model script, for
+// ErrDiverged marks a baseline whose conversation left the model script or
+// recording, for
 // example because shrinking dropped the request that started it. It is not
 // cached, and a schedule compared against it neither passes nor fails.
-var ErrDiverged = errors.New("baseline left the model script")
+var ErrDiverged = errors.New("baseline diverged from the model")
 
 // Baseline replays the given subset of the trace with no faults. Results are
 // cached per subset.
@@ -111,7 +112,7 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 	}
 	for _, x := range []replay.Result{a, b} {
 		if x.ModelMisses > 0 {
-			return fmt.Errorf("the fault-free run left the model script (fix the script): %s", x.MissReason)
+			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
 		}
 	}
 	if d := oracle.Diff(a.Canon, b.Canon); len(d) > 0 {
@@ -142,7 +143,7 @@ func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outco
 		return Outcome{Schedule: s, Err: res.Err.Error()}
 	}
 	if res.ModelMisses > 0 {
-		return Outcome{Schedule: s, Diverged: true}
+		return Outcome{Schedule: s, Diverged: true, Why: []string{res.MissReason}}
 	}
 	o := Outcome{Schedule: s, Fired: res.NotFired == 0, Why: res.Why}
 	o.Diff = oracle.Diff(base, res.Canon)
@@ -373,6 +374,9 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 		if x.Err != nil {
 			return x.Err
 		}
+		if x.ModelMisses > 0 {
+			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
+		}
 	}
 	conn, err := pgx.Connect(ctx, r.Cfg.Env.DSN(r.Cfg.Template))
 	if err != nil {
@@ -457,7 +461,7 @@ func (r *Runner) CrashFaults(ctx context.Context, keyHeader string) (CrashSpace,
 			return cs, res.Err
 		}
 		if res.ModelMisses > 0 {
-			return cs, fmt.Errorf("the observation run left the model script: %s", res.MissReason)
+			return cs, fmt.Errorf("the observation run diverged from the model: %s", res.MissReason)
 		}
 		counts[i] = res.Commits
 		pend[i] = res.Pending

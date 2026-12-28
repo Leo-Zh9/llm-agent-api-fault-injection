@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Leo-Zh9/stutter/internal/agentstub"
+	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
 	"github.com/Leo-Zh9/stutter/internal/pgproxy"
@@ -162,6 +163,10 @@ type Config struct {
 	// Model, when set, is served by a scripted model stub for each run;
 	// the service finds it through the {MODEL_URL} placeholder.
 	Model *agentstub.Script
+	// Proxy, when set instead, serves recorded Claude replies at {MODEL_URL}.
+	Proxy *modelproxy.Proxy
+	// RequestTimeout bounds one request to the service (default 10s).
+	RequestTimeout time.Duration
 	// InterruptSQL names the interrupt pending on thread $1 (any text that
 	// identifies it), or returns NULL or '' when none is pending. Default:
 	// LangGraph's Postgres checkpointer.
@@ -213,8 +218,8 @@ type Result struct {
 	Why []string
 	// Slowest is the slowest single request (observation runs only).
 	Slowest time.Duration
-	// ModelCalls and ModelMisses count scripted model requests; a miss
-	// means the conversation left the script. MissReason is the first.
+	// ModelCalls and ModelMisses count model requests; a miss means the
+	// conversation left the script or the recording. MissReason is the first.
 	ModelCalls  int
 	ModelMisses int
 	MissReason  string
@@ -231,7 +236,10 @@ func Run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	return res
 }
 
-func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int64) Result {
+func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int64) (res Result) {
+	if cfg.RequestTimeout == 0 {
+		cfg.RequestTimeout = 10 * time.Second
+	}
 	if cfg.BarrierTimeout == 0 {
 		cfg.BarrierTimeout = 500 * time.Millisecond
 	}
@@ -295,6 +303,22 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		defer stub.Close()
 		dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
 	}
+	var claude *modelproxy.Session
+	if cfg.Proxy != nil {
+		claude, err = cfg.Proxy.Start(modelproxy.Bands(cfg.Bands))
+		if err != nil {
+			return Result{Err: err}
+		}
+		dbFor.Vars = map[string]string{"{MODEL_URL}": claude.URL}
+		// A refused or failed model call explains whatever else went wrong,
+		// and leaves the run unjudged.
+		defer func() {
+			claude.Close()
+			if _, _, _, err := claude.Report(); err != nil {
+				res.Err = fmt.Errorf("model: %w", err)
+			}
+		}()
+	}
 	proc, err := target.Start(ctx, cfg.Target, dbFor)
 	if err != nil {
 		return Result{Err: err}
@@ -318,7 +342,6 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	lost := map[int]bool{}
 	conc := map[int]bool{}
 	hold := map[int]int{} // seq -> commit whose ack is held
-	var res Result
 	for _, f := range s.Faults {
 		switch f.Type {
 		case Lost:
@@ -362,7 +385,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		// A fresh connection per request: a service may close a kept-alive
 		// connection after an error, and reusing it would turn the next
 		// request into a transport error the service never caused.
-		http: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}},
+		http: &http.Client{Timeout: cfg.RequestTimeout, Transport: &http.Transport{DisableKeepAlives: true}},
 		rng:  rand.New(rand.NewSource(seed)), subst: map[string]string{}, nums: map[int64]int64{}, dbName: db,
 	}
 	if len(conc) > 0 && cfg.Barrier {
@@ -496,6 +519,10 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			}
 		}
 	}
+	if claude != nil {
+		claude.Close()
+		res.ModelCalls, res.ModelMisses, res.MissReason, _ = claude.Report()
+	}
 	if px != nil {
 		res.Commits, res.BgCommits = px.Commits()
 	}
@@ -512,6 +539,9 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	st = st.Without(cfg.Oracle.IgnoreTables)
 	if stub != nil {
 		st.Opaque = stub.Minted()
+	}
+	if claude != nil {
+		st.Opaque = claude.Minted()
 	}
 	res.State = st
 	res.Canon, res.Err = oracle.Canonicalize(st, cfg.Oracle)

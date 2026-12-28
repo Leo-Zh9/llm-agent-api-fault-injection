@@ -17,7 +17,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Leo-Zh9/stutter/internal/agentstub"
 	"github.com/Leo-Zh9/stutter/internal/config"
 	"github.com/Leo-Zh9/stutter/internal/explore"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
@@ -532,13 +531,15 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 		}
 		defer env.Drop(context.Background(), db)
 		dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
-		if cfg.Script() != nil {
-			stub, err := agentstub.Start(cfg.Script())
+		modelDone := func() error { return nil }
+		if cfg.Model != nil {
+			url, done, err := cfg.StartModel(template)
 			if err != nil {
 				return nil, err
 			}
-			defer stub.Close()
-			dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
+			modelDone = done
+			defer done()
+			dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 		}
 		proc, err := target.Start(ctx, cfg.Spec(extraEnv), dbFor)
 		if err != nil {
@@ -550,6 +551,10 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 		proc.Stop()
 		if err != nil {
 			return nil, fmt.Errorf("repro.sh %s: %v\n%s", mode, err, out)
+		}
+		// A run the recording does not cover reproduces nothing.
+		if modelDone() != nil && cfg.Proxy() != nil {
+			return nil, nil
 		}
 		conn, err := pgx.Connect(ctx, env.DSN(db))
 		if err != nil {
@@ -572,7 +577,7 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 		if err != nil {
 			return hit, err
 		}
-		if len(oracle.Diff(clean, faulted)) > 0 {
+		if clean != nil && faulted != nil && len(oracle.Diff(clean, faulted)) > 0 {
 			hit++
 		}
 	}

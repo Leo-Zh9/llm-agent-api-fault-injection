@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/Leo-Zh9/stutter/internal/agentstub"
+	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
 	"github.com/Leo-Zh9/stutter/internal/replay"
@@ -75,7 +76,18 @@ type Webhooks struct {
 }
 
 type Model struct {
-	Script string `json:"script"` // path to the script JSON
+	// Script selects the scripted model: the path to the script JSON.
+	Script string `json:"script,omitempty"`
+	// Mode selects the Claude proxy instead (internal/modelproxy): "record"
+	// or "replay". STUTTER_MODEL_MODE overrides it.
+	Mode     string `json:"mode,omitempty"`
+	Cassette string `json:"cassette,omitempty"` // recorded replies, JSONL
+	// BudgetUSD caps the spend ledger in record mode. STUTTER_BUDGET_USD also
+	// sets a cap; the smaller of the two applies.
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+	// Normalize lists regular expressions for app-specific values that differ
+	// between runs (the first group, else the match).
+	Normalize []string `json:"normalize,omitempty"`
 	// InterruptSQL overrides the query that names the interrupt pending on
 	// thread $1 (NULL or '' if none); default: LangGraph's Postgres
 	// checkpointer (see replay.DefaultInterruptSQL).
@@ -106,8 +118,8 @@ type Config struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// RetryRules widen which API calls the client may retry (trace.Rule).
 	RetryRules []trace.Rule `json:"retry_rules,omitempty"`
-	// Model is a scripted model (agentstub) served to the service at
-	// {MODEL_URL} on every run: no recording, no paid calls.
+	// Model is the model served to the service at {MODEL_URL} on every run: a
+	// script (agentstub), or recorded and replayed Claude replies.
 	Model *Model `json:"model,omitempty"`
 	// Holds adds concurrent(#n@commitK) to a hunt: the ack of each commit
 	// point is held while a duplicate is sent. Off by default; it costs one
@@ -116,6 +128,7 @@ type Config struct {
 	Holds bool `json:"holds,omitempty"`
 
 	script *agentstub.Script
+	proxy  *modelproxy.Proxy
 
 	base  string
 	bands map[string][]pgenv.Band
@@ -152,11 +165,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown webhooks.signing %q", path, c.Webhooks.Signing)
 	}
 	if c.Model != nil {
-		sc, err := agentstub.Load(c.Path(c.Model.Script))
-		if err != nil {
-			return nil, err
+		if err := c.loadModel(); err != nil {
+			return nil, fmt.Errorf("%s: model: %w", path, err)
 		}
-		c.script = sc
 	}
 	for i, r := range c.RetryRules {
 		if r.Path == "" || (r.BodyKey == "") == (r.Resume == nil) {
@@ -269,6 +280,7 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 		Rules:     c.RetryRules,
 		Headers:   c.ResolvedHeaders(),
 		Model:     c.script,
+		Proxy:     c.proxy,
 		Webhooks: replay.WebhookPolicy{
 			Signing: c.Webhooks.Signing, Secret: c.Webhooks.Secret, Header: c.Webhooks.Header,
 			RetryAny: c.Webhooks.Retry == "non-2xx", MaxAttempts: c.Webhooks.MaxAttempts,
@@ -276,6 +288,9 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 	}
 	if c.Model != nil {
 		rc.InterruptSQL = c.Model.InterruptSQL
+	}
+	if c.proxy != nil && c.Model.Mode == modelproxy.Record {
+		rc.RequestTimeout = 5 * time.Minute // real replies take longer than a script's
 	}
 	return rc
 }
@@ -287,7 +302,12 @@ func (c *Config) ResolvedHeaders() map[string]string {
 	}
 	out := map[string]string{}
 	for k, v := range c.Headers {
-		out[k] = os.ExpandEnv(v)
+		out[k] = os.Expand(v, func(name string) string {
+			if c.proxy != nil && (name == "ANTHROPIC_API_KEY" || name == "STUTTER_ANTHROPIC_KEY_FILE") {
+				return ""
+			}
+			return os.Getenv(name)
+		})
 	}
 	return out
 }
@@ -379,13 +399,13 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 
 func (c *Config) runSetup(ctx context.Context, env *pgenv.Env, db string, extraEnv []string) error {
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
-	if c.script != nil {
-		stub, err := agentstub.Start(c.script)
+	if c.Model != nil {
+		url, done, err := c.StartModel(db)
 		if err != nil {
 			return err
 		}
-		defer stub.Close()
-		dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
+		defer done()
+		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, c.Spec(extraEnv), dbFor)
 	if err != nil {

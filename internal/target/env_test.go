@@ -29,3 +29,16 @@ func TestStartKeepsCallerCredentialsFromTarget(t *testing.T) {
 		t.Fatalf("got %q, want it to contain %q", err, want)
 	}
 }
+
+func TestAPIKeyNeverReachesChildren(t *testing.T) {
+	t.Setenv("STUTTER_ANTHROPIC_KEY_FILE", "/somewhere/key")
+	t.Setenv("MY_PROVIDER", "Bearer sk-ant-withheld-value")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-withheld-value")
+	t.Setenv("STUTTER_PASS_ENV", "STUTTER_ANTHROPIC_KEY_FILE,ANTHROPIC_API_KEY")
+	Withhold("sk-ant-withheld-value")
+	for _, kv := range InheritedEnv() {
+		if strings.Contains(kv, "withheld-value") || strings.HasPrefix(kv, "STUTTER_ANTHROPIC_KEY_FILE=") {
+			t.Errorf("child would get %s", kv)
+		}
+	}
+}
