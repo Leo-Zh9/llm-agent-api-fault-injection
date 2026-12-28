@@ -1,0 +1,79 @@
+# Study protocol: fault-free against faulted agent runs
+
+Written and committed before any run of this study. A change made after a run is listed under "Changes" with its reason.
+
+## Question
+
+Does a single retry, double submit or crash leave an agent app's database in a state its fault-free run does not, and does the app recover?
+
+## Tasks
+
+Three environments in `targets/miniagent`, each with state checks in its config. Correctness is decided only by those queries and by comparison with the fault-free state. No model judges it.
+
+| Task | Requests | Correct end state |
+|---|---|---|
+| refund | refund request, approval | one refund of 2000 on order 1003, its receipt and approval recorded |
+| support | order note, refund request, rejection | one note, one rejected approval request, no refund |
+| inventory | shipment request for three items, approval | one shipment with three lines, stock lowered once, receipt and approval recorded |
+
+## Arms and faults
+
+Each trial runs one fault-free run, then one run per single fault on a fresh database:
+
+- `lost`: a response is lost and the client resends, on every request that admits it;
+- `concurrent`: the request is sent twice at once, on every request that admits it;
+- `crash`: the service is killed after a commit, restarted and the request resent, at every commit point found by two observation runs.
+
+Crash points are numbered by arrival, so their number and meaning can vary with the app's background checkpoint writes.
+
+## Variants
+
+- Scripted mode: the correct app and every seeded bug. The bugs are positive controls: they show whether the harness detects what it claims to.
+- Live modes: the correct app only. The thing that varies is the model.
+
+## Models
+
+- Scripted (`-mode scripted`): a fixed script, no API, no cost. It measures the app and the harness. It says nothing about any model.
+- Record (`-mode record`): claude-haiku-5-5 through stutter's recording proxy under a spend cap. Each trial has its own cassette, so trials are separate samples of the model. Within a trial a repeated request gets the recorded answer.
+- Replay (`-mode replay`): the recorded cassettes, offline.
+
+## Trials
+
+Scripted: 10 per task and variant. Live: 10 per task. No trial is dropped or repeated because of its outcome. A run that ends in a tool error (no verdict) is counted and reported, not retried.
+
+## Metrics
+
+Each is reported per task, variant and fault type, separately for the fault-free arm.
+
+| Metric | Definition |
+|---|---|
+| Task completion | every request ended with a 2xx |
+| Final-state correctness | completed and every state check holds; a faulted run must also match the fault-free state |
+| Duplicate side effects | runs with a `duplicate action` violation |
+| Missing side effects | runs with a `missing action` or `lost approval or receipt` violation |
+| Recovery success | faulted runs in which the fault fired that end correct |
+| Time per successful task | total run time of the cell divided by its correct runs; includes starting the service |
+| Cost per successful task | model spend of the trial divided by its correct runs |
+| Reproducibility | fault schedules whose verdict (correct or not, and which checks broke) is the same in every trial |
+| Model failures | trials whose fault-free run made other tool calls than the config declares |
+
+A fault that did not fire, or a run that left the script or the recording, is neither a pass nor a failure. It is counted in its own column.
+
+## Variability
+
+Proportions are given as k of n with a 95% Wilson interval. Time is given as median and range over trials. Runs within a trial share a model sample and a machine, so intervals that treat runs as independent are too narrow for live modes; the per-trial counts in the raw results are the honest unit there.
+
+## What would count as a negative result
+
+- The correct app breaks no check under any fired fault: no evidence that these faults harm these three apps. This is the expected outcome in scripted mode, and it does not show the apps are correct under faults not tried.
+- A seeded bug is not detected: the harness misses that failure, and the miss is reported.
+- Live fault-free runs fail for the model's own reasons so often that the faulted arm cannot be compared: the study does not answer the question for that model.
+- Live faulted and fault-free correctness intervals overlap: no detectable effect at this size.
+
+## Cost limit
+
+Live runs stay under 20 USD in total, enforced by the proxy's ledger. The estimate is made from the scripted run before any live call.
+
+## Changes
+
+None.
