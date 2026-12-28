@@ -4,8 +4,8 @@ package target
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -44,17 +44,8 @@ type DB struct {
 type Process struct {
 	BaseURL string
 	cmd     *exec.Cmd
+	port    *os.File // the lock on the service's port
 	exited  chan struct{}
-}
-
-func freePort() (string, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
-	defer l.Close()
-	_, port, _ := net.SplitHostPort(l.Addr().String())
-	return port, nil
 }
 
 func fill(s string, r *strings.Replacer) string { return r.Replace(s) }
@@ -66,7 +57,7 @@ func Start(ctx context.Context, s Spec, db DB) (*Process, error) {
 	}
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ { // a freed port can be taken before the service binds it
-		port, err := freePort()
+		port, lock, err := reservePort()
 		if err != nil {
 			return nil, err
 		}
@@ -92,9 +83,10 @@ func Start(ctx context.Context, s Spec, db DB) (*Process, error) {
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
 		if err := cmd.Start(); err != nil {
+			lock.Close()
 			return nil, err
 		}
-		p := &Process{BaseURL: "http://" + addr, cmd: cmd, exited: make(chan struct{})}
+		p := &Process{BaseURL: "http://" + addr, cmd: cmd, port: lock, exited: make(chan struct{})}
 		go func() { cmd.Wait(); close(p.exited) }()
 		hc := &http.Client{Timeout: 2 * time.Second}
 		deadline := time.Now().Add(timeout)
@@ -143,4 +135,5 @@ func (p *Process) Stop() {
 	case <-p.exited:
 	case <-time.After(5 * time.Second):
 	}
+	p.port.Close()
 }
