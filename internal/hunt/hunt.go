@@ -553,8 +553,12 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 			return nil, fmt.Errorf("repro.sh %s: %v\n%s", mode, err, out)
 		}
 		// A run the recording does not cover reproduces nothing.
-		if modelDone() != nil && cfg.Proxy() != nil {
-			return nil, nil
+		// A refused or failed call is an error, not a failed reproduction.
+		if err := modelDone(); err != nil && cfg.Proxy() != nil {
+			if errors.Is(err, config.ErrUncovered) {
+				return nil, nil
+			}
+			return nil, err
 		}
 		conn, err := pgx.Connect(ctx, env.DSN(db))
 		if err != nil {

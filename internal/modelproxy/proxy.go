@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -163,13 +164,19 @@ func (p *Proxy) save(e *Entry) error {
 		return err
 	}
 	defer f.Close()
-	line := append(b, '\n')
-	if st, err := f.Stat(); err == nil && st.Size() > 0 {
-		last := make([]byte, 1)
-		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
-			line = append([]byte("\n"), line...)
-		}
+	// Other processes may share the cassette.
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
 	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	old, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	if err := dropFragment(f, old); err != nil {
+		return err
+	}
+	line := append(b, '\n')
 	if _, err := f.Write(line); err != nil {
 		return err
 	}

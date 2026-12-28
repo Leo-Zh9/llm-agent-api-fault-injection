@@ -345,3 +345,18 @@ func TestThinkingIsDroppedAfterACachedReply(t *testing.T) {
 		t.Fatal(sent)
 	}
 }
+
+func TestUnfinishedLedgerLineIsDropped(t *testing.T) {
+	l := ledger{filepath.Join(t.TempDir(), "spend.jsonl")}
+	if err := os.WriteFile(l.path, []byte(`{"kind":"res`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := l.reserve(id, "claude-haiku-5-5", 5, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sum, err := l.spent(); err != nil || sum != 10 {
+		t.Fatalf("spent %v, %v", sum, err)
+	}
+}

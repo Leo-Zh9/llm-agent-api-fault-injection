@@ -9,3 +9,6 @@ bin/
 results/logs/
 targets/*/.venv/
 _site/
+# recorded model traffic holds full prompts: add it deliberately, after reading it
+targets/*/claude-cassette.jsonl
+targets/*/claude-trace.jsonl

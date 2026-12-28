@@ -122,7 +122,8 @@ func (n *normaliser) walk(v any) any {
 		return n.text(x)
 	case json.Number:
 		if n.banded(x.String()) {
-			return n.mark("id", x.String())
+			// A number and the same digits in a string are different inputs.
+			return "#" + n.mark("id", x.String())
 		}
 	case []any:
 		out := make([]any, len(x))

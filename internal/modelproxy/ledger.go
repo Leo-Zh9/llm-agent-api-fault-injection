@@ -74,12 +74,22 @@ func total(b []byte) (nanoUSD, error) {
 	return sum, nil
 }
 
+// dropFragment removes a last line that a dying process never finished, so that
+// the next append does not seal it into a complete line nobody can read. The
+// caller holds the lock on f and has its contents in b.
+func dropFragment(f *os.File, b []byte) error {
+	if len(b) == 0 || b[len(b)-1] == '\n' {
+		return nil
+	}
+	return f.Truncate(int64(bytes.LastIndexByte(b, '\n') + 1))
+}
+
 func write(f *os.File, before []byte, e ledgerLine) error {
 	e.Time = time.Now().UTC()
 	b, _ := json.Marshal(e)
 	b = append(b, '\n')
-	if len(before) > 0 && before[len(before)-1] != '\n' {
-		b = append([]byte("\n"), b...)
+	if err := dropFragment(f, before); err != nil {
+		return err
 	}
 	if _, err := f.Write(b); err != nil {
 		return err

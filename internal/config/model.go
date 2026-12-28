@@ -87,6 +87,10 @@ func anthropicKey() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// ErrUncovered reports a run that asked something the script or recording does
+// not have. Refusals and upstream errors are not wrapped in it.
+var ErrUncovered = errors.New("model run not covered")
+
 // Proxy is the Claude proxy, if the config uses one.
 func (c *Config) Proxy() *modelproxy.Proxy { return c.proxy }
 
@@ -102,7 +106,7 @@ func (c *Config) StartModel(template string) (url string, done func() error, err
 		return stub.URL, func() error {
 			stub.Close()
 			if n := stub.Misses(); n > 0 {
-				return fmt.Errorf("%d model calls left the script", n)
+				return fmt.Errorf("%w: %d model calls left the script", ErrUncovered, n)
 			}
 			return nil
 		}, nil
@@ -115,7 +119,7 @@ func (c *Config) StartModel(template string) (url string, done func() error, err
 			s.Close()
 			_, n, why, err := s.Report()
 			if err == nil && n > 0 {
-				err = fmt.Errorf("%d model calls had no recording: %s", n, why)
+				err = fmt.Errorf("%w: %d model calls had no recording: %s", ErrUncovered, n, why)
 			}
 			return err
 		}, nil

@@ -81,7 +81,7 @@ Record mode spends money. Put the real key in a file only you can read, and set 
 
 ```bash
 export STUTTER_ANTHROPIC_KEY_FILE=$HOME/.stutter/anthropic-key
-export STUTTER_BUDGET_USD=20     # the smaller of this and model.budget_usd applies
+export STUTTER_BUDGET_USD=1      # start small; the smaller of this and model.budget_usd applies
 make pg build miniagent
 C=targets/miniagent/stutter.claude.json
 
