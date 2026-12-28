@@ -6,6 +6,18 @@ It records a service's traffic, replays it on fresh copies of the database while
 
 The rule it checks: **a request that was retried, redelivered or reordered must leave the database exactly as if nothing had gone wrong.** You don't write assertions. stutter compares each faulted run with a fault-free replay of the same trace.
 
+To force the timing that matters, a proxy on the Postgres wire protocol holds back a commit acknowledgement so the service can be killed right there, and a lock barrier sends a duplicate request while the first is still inside its transaction.
+
+## Results
+
+- **HTTP services, blind.** A fixed Stripe webhook workload on 3 open-source apps chosen by search and pass/fail criteria frozen beforehand: 7 distinct root causes in 2 of them, the third clean. [Details](#blind-hunts).
+- **Agent apps, blind, with a scripted model.** 3 LangGraph apps: 4 distinct root causes in 2 (2 under a [stricter reading](docs/evidence/agent-results.md#the-claim)), the third not run. No real LLM was in the loop. [Details](#agent-mode-llm-agents-with-tools).
+- **Seeded benchmark.** On a simulated payments API, all 7 in-model bugs found, with 0 false alarms in 442 fired runs of the correct variant. [Details](#benchmark-minipay).
+
+Several findings are reported upstream. [The table below](#found-in-the-wild) has each report's current status; a report is not a fix. What it cannot catch is under [Limits](#limits).
+
+To run the seeded benchmark (Go 1.25+ and [uv](https://docs.astral.sh/uv/), no Docker): `make demo`, about 3 minutes; it writes its numbers to `results/`. More in [Quick start](#quick-start).
+
 ## What it found in real code
 
 ### Found in the wild
