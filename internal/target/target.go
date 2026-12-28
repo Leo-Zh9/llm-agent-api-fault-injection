@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -83,7 +82,7 @@ func Start(ctx context.Context, s Spec, db DB) (*Process, error) {
 		}
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = s.Dir
-		cmd.Env = os.Environ()
+		cmd.Env = InheritedEnv()
 		for _, e := range s.Env {
 			cmd.Env = append(cmd.Env, fill(e, r))
 		}

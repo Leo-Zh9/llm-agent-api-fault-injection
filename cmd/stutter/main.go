@@ -122,6 +122,7 @@ func record(ctx context.Context, root string, args []string) {
 		workload[i] = strings.ReplaceAll(a, "{proxy}", proxy)
 	}
 	cmd := exec.Command(workload[0], workload[1:]...)
+	cmd.Env = target.InheritedEnv()
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	must(cmd.Run())
 	entries := rec.Entries()

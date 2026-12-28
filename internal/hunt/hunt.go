@@ -545,7 +545,7 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 			return nil, err
 		}
 		cmd := exec.Command(filepath.Join(dir, "repro.sh"), mode)
-		cmd.Env = append(os.Environ(), "BASE_URL="+proc.BaseURL)
+		cmd.Env = append(target.InheritedEnv(), "BASE_URL="+proc.BaseURL)
 		out, err := cmd.CombinedOutput()
 		proc.Stop()
 		if err != nil {

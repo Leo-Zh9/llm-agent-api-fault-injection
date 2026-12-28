@@ -310,7 +310,7 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 		args := c.resolveCmd(p.SchemaCmd)
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = c.dir()
-		cmd.Env = append(os.Environ(), extraEnv...)
+		cmd.Env = append(target.InheritedEnv(), extraEnv...)
 		out, err := cmd.Output()
 		if err != nil {
 			return fmt.Errorf("schema_cmd: %w", err)
@@ -328,7 +328,7 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 		}
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = c.dir()
-		cmd.Env = append(os.Environ(), extraEnv...)
+		cmd.Env = append(target.InheritedEnv(), extraEnv...)
 		for _, e := range p.MigrateEnv {
 			cmd.Env = append(cmd.Env, r.Replace(e))
 		}
