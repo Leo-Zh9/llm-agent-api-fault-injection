@@ -69,6 +69,48 @@ A recorded reply is served with the current run's values in place of the recorde
 
 [targets/miniagent/stutter.claude.json](../targets/miniagent/stutter.claude.json) runs miniagent this way; [usage.md](usage.md#claude-recorded-and-replayed) has the commands.
 
+## State checks
+
+The oracle compares a faulted run with the fault-free run, so it cannot see a defect that every run has, and it does not say what a correct state is. A config can declare that under `checks` ([internal/check](../internal/check/check.go)):
+
+```json
+"checks": {
+  "read_tools": ["lookup_order"],
+  "calls": [{"name": "issue_refund", "args": {"order_id": 1003, "amount_cents": 2000}}],
+  "state": [
+    {"name": "one refund for order 1003", "kind": "action", "sql": "SELECT count(*) FROM refunds WHERE order_number = 1003", "want": 1},
+    {"name": "refund receipt queued", "kind": "record", "sql": "SELECT count(*) FROM outbox WHERE kind = 'refund_email'", "want": 1}
+  ]
+}
+```
+
+Each query returns one integer. They run on the database after the fault-free run and after every faulted run. No model judges the result.
+
+| Violation | When |
+|---|---|
+| missing action | an `action` count is below `want` |
+| duplicate action | an `action` or `record` count is above a `want` over 0 |
+| lost approval or receipt | a `record` count is below `want` |
+| wrong state | a `state` value differs, or something with `want` 0 happened |
+
+`calls` lists the tool calls a correct model makes; only the arguments named are compared, and `read_tools` are ignored. A violation in the fault-free run is a **model failure** if the model's calls differ from that list, and an **application failure** otherwise. One that only a faulted run has is the **fault's**. Errors from stutter, the service or the database are tool errors, not violations.
+
+`hunt` and `check` report violations and exit 1 on any. They do not change what the oracle counts as a finding, and `explore` does not report them.
+
+### Environments
+
+Three configs in `targets/miniagent` use checks. Each has a correct app and seeded bugs (`BUG=`):
+
+| Config | Scenario | duplicate | missing | wrong state | lost approval or receipt |
+|---|---|---|---|---|---|
+| `refund.stutter.json` | a partial refund, approved | `approval-no-claim` | `claim-before-refund` | `refund-order-total` | `receipt-after-refund` |
+| `support.stutter.json` | a note, then a refund that is rejected | `chat-no-dedupe` | `done-before-run` | `reject-ignored` | `reject-not-recorded` |
+| `inventory.stutter.json` | a three-item shipment, approved | `ship-no-claim` | `claim-before-ship` | `stock-before-claim` | `receipt-after-ship` |
+
+`refund-order-total`, `reject-ignored` and `reject-not-recorded` already fail in the fault-free run. The others need a double submit or a crash. An advertising-budget environment is not included: it would depend on a third-party app, and none was fetched or run.
+
+`make test` runs each seeded bug ten times ([env_test.go](../internal/explore/env_test.go)); CI sets `STUTTER_ENV_FAST=1`, which runs a shorter subset. The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
+
 ## Configuration
 
 ```json

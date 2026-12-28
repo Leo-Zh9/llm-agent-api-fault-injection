@@ -18,6 +18,8 @@ jobs:
       - run: make miniagent test
         env:
           STUTTER_REQUIRE_AGENT: "1"
+          # Shorter environment tests; `make test` without this runs all.
+          STUTTER_ENV_FAST: "1"
 
   # Uses the action the way another repository would: stutter checked out into a
   # subfolder, run from the workspace root, against minipay as the service.

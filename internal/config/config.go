@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/Leo-Zh9/stutter/internal/agentstub"
+	"github.com/Leo-Zh9/stutter/internal/check"
 	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
@@ -126,6 +127,9 @@ type Config struct {
 	// run per commit point (two when it fires), plus HoldTimeout each time
 	// the duplicate cannot run.
 	Holds bool `json:"holds,omitempty"`
+	// Checks declare a correct final state (internal/check). They are
+	// evaluated after fault-free and faulted runs, next to the oracle.
+	Checks *check.Spec `json:"checks,omitempty"`
 
 	script *agentstub.Script
 	proxy  *modelproxy.Proxy
@@ -167,6 +171,11 @@ func Load(path string) (*Config, error) {
 	if c.Model != nil {
 		if err := c.loadModel(); err != nil {
 			return nil, fmt.Errorf("%s: model: %w", path, err)
+		}
+	}
+	if c.Checks != nil {
+		if err := c.Checks.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: checks: %w", path, err)
 		}
 	}
 	for i, r := range c.RetryRules {
@@ -280,6 +289,7 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 		Rules:     c.RetryRules,
 		Headers:   c.ResolvedHeaders(),
 		Model:     c.script,
+		Checks:    c.Checks,
 		Proxy:     c.proxy,
 		Webhooks: replay.WebhookPolicy{
 			Signing: c.Webhooks.Signing, Secret: c.Webhooks.Secret, Header: c.Webhooks.Header,

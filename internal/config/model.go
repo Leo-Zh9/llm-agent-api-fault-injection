@@ -91,6 +91,13 @@ func anthropicKey() (string, error) {
 // not have. Refusals and upstream errors are not wrapped in it.
 var ErrUncovered = errors.New("model run not covered")
 
+// UseModel replaces the config's model, such as a script with recorded Claude
+// replies.
+func (c *Config) UseModel(m Model) error {
+	c.Model, c.script, c.proxy = &m, nil, nil
+	return c.loadModel()
+}
+
 // Proxy is the Claude proxy, if the config uses one.
 func (c *Config) Proxy() *modelproxy.Proxy { return c.proxy }
 

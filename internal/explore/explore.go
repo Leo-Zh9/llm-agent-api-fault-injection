@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Leo-Zh9/stutter/internal/check"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/replay"
 	"github.com/Leo-Zh9/stutter/internal/shrink"
@@ -27,6 +28,7 @@ type Runner struct {
 
 	mu        sync.Mutex
 	baselines map[string]*oracle.Canon
+	reports   map[string]check.Report // state checks of each baseline
 	runs      int
 	modelErr  error
 }
@@ -45,6 +47,9 @@ type Outcome struct {
 	// Why says why a held-commit fault did not fire (replay.Why*), or what
 	// the model was asked in a diverged run.
 	Why []string `json:"why,omitempty"`
+	// Violations are the state checks the faulted run's database breaks.
+	// They do not set Failed, which is the oracle's verdict.
+	Violations []check.Violation `json:"violations,omitempty"`
 }
 
 func key(seqs []int) string { return fmt.Sprint(seqs) }
@@ -82,6 +87,22 @@ func (r *Runner) ModelErr() error {
 	return err
 }
 
+// report stores a baseline's state checks; r.mu is held.
+func (r *Runner) report(seqs []int, rep check.Report) {
+	if r.reports == nil {
+		r.reports = map[string]check.Report{}
+	}
+	r.reports[key(seqs)] = rep
+}
+
+// Normal is the state checks' verdict on the fault-free run of these
+// requests, once a baseline of them has been taken.
+func (r *Runner) Normal(seqs []int) check.Report {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reports[key(seqs)]
+}
+
 // ErrDiverged marks a baseline whose conversation left the model script or
 // recording, for example because shrinking dropped the request that started
 // it. It is not cached, and a schedule compared against it neither passes nor
@@ -110,6 +131,7 @@ func (r *Runner) Baseline(ctx context.Context, seqs []int) (*oracle.Canon, error
 	}
 	r.mu.Lock()
 	r.baselines[key(seqs)] = res.Canon
+	r.report(seqs, res.Report)
 	r.mu.Unlock()
 	return res.Canon, nil
 }
@@ -146,6 +168,7 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 		r.baselines = map[string]*oracle.Canon{}
 	}
 	r.baselines[key(s.Seqs)] = a.Canon
+	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
 }
@@ -172,6 +195,9 @@ func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outco
 	o := Outcome{Schedule: s, Fired: res.NotFired == 0, Why: res.Why}
 	o.Diff = oracle.Diff(base, res.Canon)
 	o.Failed = o.Fired && len(o.Diff) > 0
+	if o.Fired {
+		o.Violations = r.Normal(s.Seqs).Faulted(res.Report.Violations)
+	}
 	return o
 }
 
@@ -436,6 +462,7 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.baselines = map[string]*oracle.Canon{key(s.Seqs): ca}
+	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
 }

@@ -1,0 +1,25 @@
+{
+  "name": "refund",
+  "start": [".venv/bin/python", "app.py", "--port", "{PORT}"],
+  "env": ["DATABASE_URL={DATABASE_URL_SOCKET}", "OPENAI_BASE_URL={MODEL_URL}", "OPENAI_API_KEY=sk-stutter-scripted"],
+  "health": "/healthz",
+  "start_timeout": "40s",
+  "prepare": {"migrate_cmd": [".venv/bin/python", "app.py", "--migrate"], "migrate_env": ["DATABASE_URL={DATABASE_URL_SOCKET}"]},
+  "ignore_tables": ["checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"],
+  "retry_rules": [{"method": "POST", "path": "/chat", "body_key": "message_id"}, {"method": "POST", "path": "/threads/*/approve", "resume": {"thread": "path:2"}}],
+  "model": {"script": "model.json"},
+  "trace": "refund.trace.jsonl",
+  "checks": {
+    "read_tools": ["lookup_order"],
+    "calls": [
+      {"name": "issue_refund", "args": {"order_id": 1003, "amount_cents": 2000}}
+    ],
+    "state": [
+      {"name": "one refund for order 1003", "kind": "action", "sql": "SELECT count(*) FROM refunds WHERE order_number = 1003", "want": 1},
+      {"name": "no refund of another amount", "kind": "state", "sql": "SELECT count(*) FROM refunds WHERE amount_cents <> 2000", "want": 0},
+      {"name": "refund receipt queued", "kind": "record", "sql": "SELECT count(*) FROM outbox WHERE kind = 'refund_email' AND order_number = 1003", "want": 1},
+      {"name": "approval recorded", "kind": "record", "sql": "SELECT count(*) FROM approvals WHERE order_number = 1003 AND status = 'approved'", "want": 1},
+      {"name": "no refund without an approval", "kind": "state", "sql": "SELECT count(*) FROM refunds r JOIN approvals a ON a.id = r.approval_id WHERE a.status <> 'approved'", "want": 0}
+    ]
+  }
+}
