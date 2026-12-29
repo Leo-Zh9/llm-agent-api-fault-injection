@@ -109,7 +109,14 @@ func record(ctx context.Context, root string, args []string) {
 	must(err)
 	defer proc.Stop()
 	up, _ := url.Parse(proc.BaseURL)
-	rec := trace.NewRecorder(up, cfg.Webhooks.Prefix, cfg.KeyHeader)
+	var supplied []string
+	for h := range cfg.Headers {
+		supplied = append(supplied, h)
+	}
+	if cfg.Webhooks.Header != "" {
+		supplied = append(supplied, cfg.Webhooks.Header)
+	}
+	rec := trace.NewRecorder(up, cfg.Webhooks.Prefix, supplied...)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	must(err)
 	go http.Serve(l, rec)

@@ -160,7 +160,7 @@ type Config struct {
 	ObserveCommits bool
 	// Rules widen which API calls the client may retry (see trace.Rule).
 	Rules []trace.Rule
-	// Headers are sent on every request: static values, never recorded.
+	// Headers are sent on every request, over recorded ones of the same name.
 	Headers map[string]string
 	// Model, when set, is served by a scripted model stub for each run;
 	// the service finds it through the {MODEL_URL} placeholder.
@@ -673,7 +673,7 @@ func (c *client) onceWith(ctx context.Context, e trace.Entry, hc *http.Client) (
 		return response{}, err
 	}
 	for k, v := range e.Headers {
-		req.Header.Set(k, v)
+		req.Header.Set(k, c.rewriteHeader(k, v))
 	}
 	for k, v := range c.cfg.Headers {
 		req.Header.Set(k, v)
@@ -1015,6 +1015,27 @@ func (c *client) substAll(v any) any {
 			x[i] = c.substAll(x[i])
 		}
 		return x
+	}
+	return v
+}
+
+// rewriteHeader puts live values where a header carries a recorded one: the
+// whole value, the credential after a scheme ("Bearer <token>"), or a cookie.
+func (c *client) rewriteHeader(name, v string) string {
+	if y, ok := c.subst[v]; ok {
+		return y
+	}
+	if strings.EqualFold(name, "Cookie") {
+		parts := strings.Split(v, "; ")
+		for i, p := range parts {
+			if k, val, ok := strings.Cut(p, "="); ok {
+				parts[i] = k + "=" + c.subst1(val)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
+	if scheme, val, ok := strings.Cut(v, " "); ok {
+		return scheme + " " + c.subst1(val)
 	}
 	return v
 }

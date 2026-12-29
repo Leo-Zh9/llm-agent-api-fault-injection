@@ -33,6 +33,7 @@ Describe the service in a `stutter.json`.
 | `prepare` | Builds the template database, using exactly one of `schema_file`, `schema_cmd` (prints SQL) or `migrate_cmd` (migrates `{DATABASE_URL}`). `seed_file` then adds fixture rows. |
 | `schemas` | Schemas to snapshot and to lock for the barrier. Tables outside `public` appear as `schema.table`. |
 | `idempotency_header` | API calls without this header are never retried or faulted. |
+| `headers` | Sent on every replayed request, over the recorded header of the same name. `${ENV}` is expanded. `record` leaves these out of the trace. |
 | `webhooks.prefix` | Requests under this path are provider deliveries, which may always be redelivered. |
 | `webhooks.signing` | `stripe` signs each delivery at send time (`t=...,v1=HMAC-SHA256`), since recorded signatures expire after 300 s. |
 | `webhooks.retry` | `5xx` (default) or `non-2xx`. Stripe retries any non-2xx. A diff only counts after the provider's retries are used up. |
@@ -60,6 +61,10 @@ Record a trace by pointing your workload, test suite or a script at the proxy:
 ```bash
 ./bin/stutter record -config stutter.json -- ./my-workload --base-url {proxy}
 ```
+
+The trace keeps every request header your workload sends, `Authorization` and `Cookie` included (transport headers and `Stripe-Signature` are left out). Record with test credentials only. stutter writes the trace owner-only (0600), but git does not keep that mode: read the file before you commit it. To keep a token out of the trace, name its header in `headers`.
+
+A token or session id that your service returns in a response body replaces the recorded one in later headers. A session that arrives only in `Set-Cookie` does not: seed a test session with `seed_file` and send that.
 
 Then explore it:
 
