@@ -31,7 +31,7 @@ const usage = `stutter: find retry bugs by replaying traffic under faults
 
   stutter record  -config stutter.json [-out TRACE] -- WORKLOAD...
   stutter explore -config stutter.json [-trace TRACE] [-env K=V,...] [-random N] [-lanes N] [-no-barrier]
-  stutter hunt    -config stutter.json [-out DIR] [-env K=V,...]   every single fault, shrink, report, curl repros
+  stutter hunt    -config stutter.json [-out DIR] [-env K=V,...]   every single fault, shrink, report, repro scripts
   stutter check   -config stutter.json -fault 'crash(#3@commit2)' [-env K=V,...] [-n N]
                   one schedule against the fault-free run: fired, diverged, diff
   stutter model   -config stutter.json   serve the config's model until killed; prints its base URL

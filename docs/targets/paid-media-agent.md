@@ -1,5 +1,9 @@
 # langchain-ai/paid-media-agent (agent blind target)
 
+Blind test: stutter found 2 root causes. After a crash, a retried approval returns 200 but never runs, or an applied change has no receipt.
+
+**Status (2026-12-29):** not reported. Tested at the pinned commit only.
+
 | | |
 |---|---|
 | Repo | [langchain-ai/paid-media-agent](https://github.com/langchain-ai/paid-media-agent) |
@@ -84,7 +88,7 @@ A duplicate reject returns 500: `reject` calls `transition()`, which raises `Inv
 
 ## Issue drafts
 
-Not filed. This project does not file upstream.
+Not filed.
 
 > **An approval retried after a crash returns 200 but never executes the change**
 >
@@ -106,7 +110,7 @@ Two distinct root causes. Cause 1 drops a row, and the approved change never run
 
 ## Held-commit re-run (after the blind phase)
 
-Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), model script and trace were then hunted again with `-lanes 4`. The owner's go-ahead to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/paid-media-agent/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/paid-media-agent/hunt-holds/results.json). The hunt took 3916 s.
+Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), model script and trace were then hunted again with `-lanes 4`. The approval to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/paid-media-agent/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/paid-media-agent/hunt-holds/results.json). The hunt took 3916 s.
 
 | Fault | Schedules | Fired | Not fired | Nondetermined | Changed the final state |
 |---|---|---|---|---|---|

@@ -1,51 +1,43 @@
 # Running stutter in CI
 
-stutter replays a recorded trace of your service with every redelivery, concurrent duplicate, reorder and crash point it can find, and fails when one of them leaves the database different from the fault-free run. In CI it is one step.
+You record a trace of your service once, on your machine. CI replays it under every single fault and fails the job if one changes the final database state. CI needs no Stripe account, network access to your providers or secrets.
 
-You record the trace once, on your machine. CI only replays it, so it needs no Stripe account, no network and no secrets.
-
-## What your service needs
-
-- It keeps its state in PostgreSQL and reads the database address from the environment or its command line.
-- It can be started from a command, listens on an address it is given, and answers some path with a status below 500.
-
-[usage.md](usage.md) has the details and every `stutter.json` field.
+Your service must keep its state in PostgreSQL, read the database address from the environment or its command line, start from a command, listen on the address it is given, and answer a health path with a status below 500.
 
 ## 1. Record once, locally
 
 ```bash
-git clone https://github.com/Leo-Zh9/llm-agent-api-fault-injection && cd llm-agent-api-fault-injection
-make pg build                        # project-local Postgres 16 and the stutter binary; needs Go 1.25+ and uv
+git clone https://github.com/Leo-Zh9/llm-agent-api-fault-injection stutter && cd stutter
+make pg build      # local PostgreSQL 16 and the stutter binary; needs Go 1.25+ and uv
 ```
 
-To check the setup first, `make demo` runs the whole minipay benchmark. From a fresh clone it took 3 min 8 s on a 10-core Mac (2026-12-15).
-
-Write a `stutter.json` for your service in your own repo, then record your workload through stutter's proxy. `{proxy}` is replaced with the proxy's address.
+`make pg` prints an `export STUTTER_DATABASE_URL=...` line. Write a `stutter.json` in your repository ([fields](usage.md#config)), then in your repository run that line and record your workload through stutter's proxy:
 
 ```bash
+export STUTTER_DATABASE_URL='...'    # the line make pg printed
 /path/to/stutter/bin/stutter record -config stutter.json -- ./your-workload --base-url {proxy}
 ```
 
-The workload can be your API tests, a seed script or a curl loop. If what you want to check is a **Stripe webhook handler**, stutter ships a workload: 16 subscription events across five customers (trials, a failed renewal that recovers, cancel and resubscribe, an upgrade, a trial that ends unpaid), signed with your own pinned Stripe SDK:
+The workload can be your API tests, a seed script or a curl loop. For a Stripe webhook handler, stutter includes one: 16 subscription events for five customers, signed with your own Stripe SDK.
 
 ```bash
 /path/to/stutter/bin/stutter record -config stutter.json -- \
   node /path/to/stutter/targets/stripe/lifecycles.mjs \
-    --sdk ./node_modules/stripe --url {proxy}/api/stripe/webhook \
-    --secret whsec_test_only --api basil      # basil if you read current_period_* from items, acacia if from the subscription
+    --sdk "$PWD/node_modules/stripe" --url {proxy}/api/stripe/webhook \
+    --secret whsec_test_only --api basil
 ```
 
-Your database needs the rows those events refer to, such as a team or user with `stripe_customer_id` `cus_team1` to `cus_team5`. Put them in a `seed_file` (see [targets/saas-starter/fixtures.sql](../targets/saas-starter/fixtures.sql) for a five-line example).
+Use `--api basil` if your code reads `current_period_*` from subscription items, and `acacia` if from the subscription. Your database needs the rows the events refer to, such as a team with `stripe_customer_id` `cus_team1` to `cus_team5`. Add them with `prepare.seed_file` ([example](../targets/saas-starter/fixtures.sql)).
 
-Run the hunt once locally to see it pass or fail:
+Check the hunt locally:
 
 ```bash
 /path/to/stutter/bin/stutter hunt -config stutter.json
 ```
 
-## 2. Commit three files
+## 2. Commit
 
-`stutter.json`, the trace it names, and the seed file if you have one.
+`stutter.json`, the trace and the seed file. Read the trace first: it holds request headers.
 
 ## 3. Add the workflow
 
@@ -58,44 +50,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Install and build your service here, exactly as your other jobs do,
+      # Install and build your service here, as your other jobs do,
       # so that the start command in stutter.json works.
-      - uses: Leo-Zh9/llm-agent-api-fault-injection@<commit sha>   # pin a commit from https://github.com/Leo-Zh9/llm-agent-api-fault-injection/commits/main
+      - uses: Leo-Zh9/llm-agent-api-fault-injection@<commit sha>   # pin a commit from main
         with:
           config: stutter.json
 ```
 
-The action sets up Go and uv, starts a throwaway PostgreSQL 16, builds stutter and runs `stutter hunt`. The job fails when a fault changed the final state.
+Use the repository's current name. GitHub Actions does not follow a renamed repository, so `Leo-Zh9/stutter@...` fails.
+
+The action sets up Go and uv, starts a temporary PostgreSQL 16, builds stutter and runs `stutter hunt`.
 
 | Input | Default | |
 |---|---|---|
-| `config` | required | your `stutter.json` |
-| `working-directory` | `.` | where stutter runs |
-| `out` | `stutter-hunt` | report directory |
-| `args` | | extra flags, e.g. `-no-crash`, `-lanes 4`, `-env KEY=value` |
-| `upload` | `true` | upload the report as an artifact, without the `*.credentials` files |
-| `artifact-name` | `stutter-hunt` | give each job its own if several hunt |
+| `config` | required | Your `stutter.json` |
+| `working-directory` | `.` | Where stutter runs |
+| `out` | `stutter-hunt` | Report folder |
+| `args` | | Extra flags, such as `-no-crash`, `-lanes 4` or `-env KEY=value` |
+| `upload` | `true` | Upload the report as an artifact, without `*.credentials` files |
+| `artifact-name` | `stutter-hunt` | Use a different name for each job if several jobs hunt |
 
-Output `exit-code`: `0` when nothing changed the final state, `1` when a finding was found and shrunk. Exit code `2` means there is no verdict, for example because your service didn't start or no fault fired.
+The output `exit-code` is `0` if no fault changed the final state, `1` if a failure was found, and `2` if there is no result, for example because the service did not start.
 
 ## 4. Read a failure
 
-The report is in the job summary, and the `stutter-hunt` artifact has one folder per finding:
+The report is in the job summary. The artifact has `REPORT.md` and one folder per finding with `repro.sh` and the request bodies. Run `repro.sh` with `BASE_URL` set to a running copy of your service; `./repro.sh clean` sends the same requests in the original order. Crash findings cannot be replayed with curl.
 
-- `REPORT.md`: each finding, the minimal set of requests and faults that still breaks, and the rows that differ;
-- `finding-N/repro.sh` with the request bodies: replays the failing order against any running copy of your service with curl and openssl. `./repro.sh clean` sends the same requests in the original order. Recorded credentials are not in the artifact: the script names each `*.credentials` file it misses and what to put in it.
-
-Request bodies and database rows are uploaded as they are. Record with test data only, and set `upload: false` if even that should stay out of the artifact.
+Recorded credentials are not in the artifact. The script names each `*.credentials` file it is missing and what to put in it. Request bodies and database rows are uploaded as they are, so record with test data, or set `upload: false`.
 
 ## How long it takes
 
-Measured on stutter's own CI ([run](https://github.com/Leo-Zh9/llm-agent-api-fault-injection/actions/runs/49663882653), `ubuntu-latest`, 2026-12-15), against minipay, a small payments API in this repo, with a 74-request trace:
+Measured on this repository's CI ([run](https://github.com/Leo-Zh9/llm-agent-api-fault-injection/actions/runs/49663882653), `ubuntu-latest`, 2026-12-15), on minipay with a 74-request trace:
 
-| Variant | Single faults run | Failing | `stutter` step | Whole job |
+| Variant | Single faults | Failing | stutter step | Whole job |
 |---|---|---|---|---|
-| correct | 242 | 0 | 32 s | 59 s |
-| `BUG=webhook-stale-overwrite` | 242 | 5, each shrunk and verified | 65 s | 88 s |
+| correct | 242 | 0 | 32 s | 61 s |
+| `BUG=webhook-stale-overwrite` | 242 | 5, each shrunk and verified | 65 s | 90 s |
 
-Your time depends on the trace length and how fast your service starts, since every fault runs on a fresh database and a fresh process. The real apps in this repo, with 16-event Stripe traces and Node or Bun servers, took between 2 and 19 minutes per hunt on a 10-core laptop. Use `-no-crash` to skip crash points, or `-lanes` to run more replays at once.
+Your time depends on the length of the trace and how fast your service starts, because every run uses a new database and a new process. Hunts of the real web apps here, with 16 to 19 webhooks and Node or Bun servers, took from 16 seconds to 22 minutes on a 10-core laptop.
 
-The action is tested on `ubuntu-latest` only. That is the job in [.github/workflows/ci.yml](../.github/workflows/ci.yml), which uses the action the way another repo would: checked out into a subfolder and run from the workspace root.
+The action is tested on `ubuntu-latest` only, by the `action` job in [ci.yml](../.github/workflows/ci.yml).

@@ -1,6 +1,6 @@
 // Package bench runs stutter's measurement suite against minipay and writes
-// results/results.json and results/RESULTS.md. Every number in the README
-// comes from these files.
+// results/results.json and results/RESULTS.md. The minipay numbers in
+// docs/results.md come from these files.
 package bench
 
 import (

@@ -10,7 +10,7 @@ Faults are injected in the replayer's own transport, the only place where a lost
 | `crash(#n@commitK)` | The service is killed right after the K-th commit of request n, before it learns the commit succeeded. It restarts on the same database and the client retries. | Process crash or deploy between two of a handler's own transactions |
 | `concurrent(#n@commitK)` | The acknowledgement of the K-th commit of request n is held while a duplicate is sent; it is released once the duplicate has answered. Opt-in (`"holds": true`). | Client timeout and retry while the first attempt waits between two awaits of an async handler |
 
-`reorder` applies to pairs of webhooks about the same object. The object is either named by `webhooks.object_path` in the config (for Stripe, `data.object.customer`), or taken as the first id minted earlier in the trace.
+`reorder` applies to pairs of webhooks about the same object. The object is named by `webhooks.object_path` in the config (for Stripe, `data.object.customer`), or else by an id that an earlier response returned.
 
 ## Crash points
 
@@ -81,19 +81,19 @@ The fixture `targets/miniasync` shows all four outcomes and the race the barrier
 
 These rules stop the tool from blaming the service for its own misbehaviour:
 
-- **Same request every time.** Every attempt is byte-identical and carries the same `Idempotency-Key`.
-- **When it retries.** Only after a lost response, a 5xx, or a 409 ("key in progress"), at most 3 attempts in total, with seeded backoff.
-- **Unkeyed calls are left alone.** An API call without an `Idempotency-Key` is never faulted, because a correct client has no right to retry it. Webhooks can always be redelivered.
+- **Same request every time.** Every attempt has the same body and `Idempotency-Key`. Signed webhooks get a new signature.
+- **When it retries.** After a lost response or connection error, a 5xx, or a 409 ("key in progress"), at most 3 attempts, with a short backoff. Webhooks with `webhooks.retry: "non-2xx"` are retried after any non-2xx, up to `webhooks.max_attempts`.
+- **Unkeyed calls are left alone.** An API call without an `Idempotency-Key` (or a matching [retry rule](agents.md#configuration)) is never faulted, because a correct client may not retry it. Webhooks can always be redelivered.
 - **Which response it keeps.** Under `concurrent`, the client keeps attempt A's response, so later id mapping does not depend on which attempt the scheduler finished first.
 
 ## Id mapping
 
-Ids the service minted during recording differ from the ids it mints on replay. After each response, the replayer pairs the recorded and live responses by JSON path. Every string that differs, other than timestamps, is mapped, and later request bodies and path segments are rewritten. So a recorded `ch_abc` in a later webhook becomes this run's `ch_xyz`.
+Ids the service minted during recording differ from the ids it mints on replay. After each response, the replayer pairs the recorded and live responses by JSON path. Every string that differs, other than timestamps, is mapped, and later request bodies, paths and queries are rewritten. So a recorded `ch_abc` in a later webhook becomes this run's `ch_xyz`.
 
 ## Limits
 
-- **Crashes only between commits.** Killing the service inside a transaction is uninteresting, because Postgres rolls it back. stutter only crashes right after a commit.
-- **The barrier can't always fill.** It never fills for a handler whose first write goes outside the configured schemas, for a service that answers a duplicate before it touches Postgres (an in-memory or Redis idempotency store), or for a service with a connection pool of 1. All of these show up as not fired.
+- **Crashes only between commits.** Killing the service inside a transaction is uninteresting, because PostgreSQL rolls it back. stutter only crashes right after a commit.
+- **The barrier can't always fill.** It never fills for a handler whose first write goes outside the configured schemas, for a service that answers a duplicate before it touches PostgreSQL (an in-memory or Redis idempotency store), or for a service with a connection pool of 1. All of these show up as not fired.
 - **Holds are opt-in and stop at commit points.** A held commit can only park A right after one of its commits. A race between two reads with no commit between them stays out of reach, and so does a model call or other await that does not commit.
 - **The barrier only holds the first write.** It controls the race at a handler's first write, not the gap between a multi-phase handler's later transactions. In minipay's `phases-no-recovery`, a concurrent duplicate hits that gap only some of the time, so stutter reports those detections but shrinks the crash finding instead, which is deterministic.
-- **The test database runs with durability off.** `fsync`, `synchronous_commit` and `full_page_writes` are off. Those settings only matter after an OS crash; they do not change isolation or locking.
+- **The `make pg` database runs with durability off.** `fsync`, `synchronous_commit` and `full_page_writes` are off. Those settings only matter after an OS crash; they do not change isolation or locking.

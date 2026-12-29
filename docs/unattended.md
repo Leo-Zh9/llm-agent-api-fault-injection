@@ -17,7 +17,7 @@
 
 A PR target is skipped, with the reason in the table, once the PR is closed or conflicts with its base.
 
-**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) merged into main, while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, and medusajs/medusa (its latest release, installed from npm: admin payment capture and refund with the built-in system provider). Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh). Medusa's run also sends the same requests with plain HTTP, psql and kill ([targets/medusa/plain.mjs](../targets/medusa/plain.mjs)).
+**Targets.** wasp-lang/open-saas (main; a second entry for [PR 802](https://github.com/wasp-lang/open-saas/pull/802) is skipped since that PR was closed on 2026-12-29), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, and medusajs/medusa (its latest release, installed from npm: admin payment capture and refund with the built-in system provider). Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh). Medusa's run also sends the same requests with plain HTTP, psql and kill ([targets/medusa/plain.mjs](../targets/medusa/plain.mjs)).
 
 A push to a branch named `hunt/<target>` runs that target only.
 
@@ -43,7 +43,7 @@ openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=stutter-findings 
 chmod 600 ~/.stutter/findings-key.pem
 ```
 
-A failure count is not a bug report. Before filing anything, reproduce it on the upstream's current branch and check its issues and PRs, as in [findings-log.md](findings-log.md).
+A failure count is not a bug report. Before reporting anything, reproduce it on the upstream's current branch and check its issues and PRs.
 
 ## Third-party code
 

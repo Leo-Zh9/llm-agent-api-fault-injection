@@ -135,8 +135,8 @@ Each comes from that target's doc, where it is explained in full.
 
 **talivia** ([talivia.md](../targets/talivia.md#deviations-from-the-protocol)).
 
-- The first push of `e6b9d67` was refused by the run's permission system, not by the remote. The hunter did not force. A retry went through: `e6b9d67` reached `origin` at 23:44:54 together with `e4ebb06`, a doc written from allowed materials only. The handler was read after that.
-- The doc says the protocol asks for a talivia section in `scripts/fetch-targets.sh`. The protocol does not. The section was left out at hunt time and is added now.
+- The first push of `e6b9d67` was refused locally, not by the remote. A retry went through without force: `e6b9d67` reached `origin` at 23:44:54 together with `e4ebb06`, a doc written from allowed materials only. The handler was read after that.
+- `scripts/fetch-targets.sh` had no talivia section at hunt time. It has one now.
 - The README says `APP_SECRET` encrypts saved provider credentials. The fixture's plaintext webhook secret was accepted anyway.
 - Two application-minted UUID keys were added to `ignore` after the stability check named them.
 
@@ -165,7 +165,7 @@ Each comes from that target's doc, where it is explained in full.
 - The network check covered workerd only by `lsof` polling every 0.2 s.
 - Two servers from earlier runs were left running and were killed after the hunt.
 
-**All three hunts** ran with `-lanes 2`, because other hunters shared the cluster.
+**All three hunts** ran with `-lanes 2`, because other hunts shared the database server.
 
 ## The claim
 

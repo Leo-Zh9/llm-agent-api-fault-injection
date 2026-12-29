@@ -1,5 +1,7 @@
 # Formance Ledger v2.4.18
 
+No finding in the unmodified ledger. When one of its protections against duplicates is removed, stutter catches it, unless the other protection still covers the case.
+
 | | |
 |---|---|
 | Repo | [formancehq/ledger](https://github.com/formancehq/ledger), MIT. v2.4 is the PostgreSQL line; `main` is v3, which does not use PostgreSQL |

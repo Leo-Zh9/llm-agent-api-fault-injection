@@ -1,5 +1,9 @@
 # nihalashetty/Forge (agent blind target)
 
+Blind test: stutter found 2 root causes. After a crash, a retried request starts a second run, and a retried approval is refused so the approved action never happens.
+
+**Status (2026-12-29):** not reported. Tested at the pinned commit only.
+
 | | |
 |---|---|
 | Repo | [nihalashetty/Forge](https://github.com/nihalashetty/Forge) |
@@ -66,7 +70,7 @@ Resume requests are also excluded from the idempotency key (`body.resume is None
 
 ## Issue drafts
 
-Not filed. This project does not file upstream.
+Not filed.
 
 > **Retry with the same Idempotency-Key after a crash starts a second run**
 >
@@ -90,7 +94,7 @@ Two distinct root causes. Cause 2 drops a business row: the approved `memories` 
 
 ## Held-commit re-run (after the blind phase)
 
-Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), fixtures, model script and trace were then hunted again with `-lanes 3`. The owner's go-ahead to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/forge/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/forge/hunt-holds/results.json). The hunt took 3785 s.
+Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), fixtures, model script and trace were then hunted again with `-lanes 3`. The approval to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/forge/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/forge/hunt-holds/results.json). The hunt took 3785 s.
 
 | Fault | Schedules | Fired | Not fired | Nondetermined | Changed the final state |
 |---|---|---|---|---|---|

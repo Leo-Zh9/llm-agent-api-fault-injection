@@ -1,6 +1,6 @@
-# Guarantees and the tests that hold them
+# Guarantees and their tests
 
-`make test` runs all of these. The agent-mode tests on miniagent, and the held-commit tests on miniasync (which runs on the same virtualenv), need `make miniagent` first; without it they are skipped unless `STUTTER_REQUIRE_AGENT=1`. The database-backed tests use the project-local Postgres, and under `make test` they fail rather than skip when it is missing.
+`make test` runs these. The agent tests on miniagent and miniasync need `make miniagent` first; without it they are skipped unless `STUTTER_REQUIRE_AGENT=1`. Tests that need a database use the project-local PostgreSQL, and under `make test` they fail, not skip, when it is missing.
 
 | Guarantee | Test |
 |---|---|

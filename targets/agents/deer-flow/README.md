@@ -17,4 +17,4 @@ None of the 15 tools offered to a static token writes the app's PostgreSQL table
 
 ## Under the protocol
 
-The screener passed this repository, so the hunter reports what the run found: **not run**, not clean and not screened out. The refill rule cannot apply, because the screen judged all 41 pre-filtered repositories.
+The screen passed this repository, so the result is what the run found: **not run**, not clean and not screened out. The refill rule cannot apply, because the screen judged all 41 pre-filtered repositories.

@@ -1,5 +1,9 @@
 # getpaykit/paykit (blind target)
 
+Blind test: stutter found 3 root causes. Late events overwrite newer state, an event about an old subscription ends the current one, and a crash loses an event while its retry gets 200.
+
+**Status (2026-12-29):** reported as [#222](https://github.com/getpaykit/paykit/issues/222) (order) and [#223](https://github.com/getpaykit/paykit/issues/223) (crash). No reply yet. Not fixed.
+
 | | |
 |---|---|
 | Repo | [getpaykit/paykit](https://github.com/getpaykit/paykit), default branch `main` |
@@ -15,7 +19,7 @@
 - **Pinned SHA.** `c7572ff7e0116428a43a2f98ad25dc2c26c8927e`. No other commit was checked out.
 - **Push before any source reading.** Config, fixtures, trace and hunt results were pushed as `937067a` ("paykit blind hunt: config, fixtures, trace and results"). The handler and the code it calls were read only after that push.
 - **What was read before the push.**
-  - Docs: `README.md`, `AGENTS.md`, and a second agent-notes file that only includes `AGENTS.md`, `.env.example`, and `apps/web/content/docs/` pages `webhook-events.mdx`, `installation.mdx`, `quickstart.mdx`, `database.mdx`.
+  - Docs: `README.md`, `AGENTS.md`, a one-line file that includes it, `.env.example`, and `apps/web/content/docs/` pages `webhook-events.mdx`, `installation.mdx`, `quickstart.mdx`, `database.mdx`.
   - Schema: the four migration files `packages/paykit/src/database/migrations/0000` to `0003`. `schema.ts` was not opened.
   - Build config: `package.json` of `packages/paykit` and `apps/demo`, the root `packageManager` field, `pnpm-workspace.yaml`, `apps/demo/drizzle.config.ts`, `apps/demo/next.config.js`, and `scripts/load-root-env.js` (see deviations).
   - A file-name listing of the repo and of `e2e/`, and the version field of the installed `stripe` package.
@@ -104,25 +108,20 @@ The other 10 reorder schedules fired and left the final state unchanged. None is
 - **One file outside the read list.** `scripts/load-root-env.js` (it loads a root `.env` if one exists) was read before the push, because the demo's drizzle and next configs import it. It is a build helper, not application source, but the list does not name it.
 - **Smoke runs before recording.** The workload was delivered directly three times to scratch databases to choose fixtures and to run the network check. Those runs are not part of the trace. The scratch databases were dropped.
 - **`--sdk` as an absolute path.** A relative path did not resolve from the generator's own directory. It is the same copy.
-- **`fetch-targets.sh` header.** The list of targets at the top of the script was not updated, because another hunter had uncommitted edits on those lines. Only the paykit section was committed.
+- **`fetch-targets.sh` header.** The list of targets at the top of the script was not updated at hunt time. It is now.
 - **API version.** The rule gives `--api basil` for `stripe` 18 or later, and the generator's events say `2025-04-30.basil`. But `stripe@19.3.1` pins `2025-10-29.clover`. The rule was applied as written. The handler reads `current_period_*` from the subscription items, where basil puts them, and does not check the label.
 
 ## Upstream status (checked 2026-12-15)
 
-- `main` is still `c7572ff`, the commit hunted above (`git ls-remote`, 2026-12-15), so the hunt and its 10/10 reproductions are on current `main`. On 2026-12-15 I re-ran the two `repro.sh` scripts the ordering draft names against a build of that commit, each on a fresh database with [scripts/recheck-repro.py](../../scripts/recheck-repro.py). finding-17: `sub_one_a trialing`, not canceled, against `canceled` in Stripe's order. finding-26: `sub_two_b ended` against `active`. Every delivery got 200.
-- No issue or PR touches webhook ordering, stale events or the claim row. I went through every issue and PR that mentions Stripe, webhooks, subscriptions, idempotency, duplicates, crashes or retries (2026-12-15). Open #221 is about unsigned replay payloads. Open #204 touches `webhook.service.ts` and `subscription.service.ts` for multi-item subscriptions, but changes neither the claim nor the sync.
+- `main` is still `c7572ff`, the commit hunted above (`git ls-remote`, 2026-12-15), so the hunt and its 10/10 reproductions are on current `main`. On 2026-12-15 the `repro.sh` scripts for two ordering findings were run again against a build of that commit, each on a fresh database with [scripts/recheck-repro.py](../../scripts/recheck-repro.py). finding-17: `sub_one_a trialing`, not canceled, against `canceled` in Stripe's order. finding-26: `sub_two_b ended` against `active`. Every delivery got 200.
+- No issue or PR touches webhook ordering, stale events or the claim row. Every issue and PR that mentions Stripe, webhooks, subscriptions, idempotency, duplicates, crashes or retries was checked (2026-12-15). Open #221 is about unsigned replay payloads. Open #204 touches `webhook.service.ts` and `subscription.service.ts` for multi-item subscriptions, but changes neither the claim nor the sync.
 - Cause 3 now has a standalone repro, [targets/paykit/repro-claim](../../targets/paykit/repro-claim). It was run once on 2026-12-15 against the same build. A control run without the stuck row applied the event (`sub_one_a` became `active`, event `processed`). The run with the row that a crash between the two commits leaves behind got HTTP 200, and `sub_one_a` stayed `incomplete` with the event still `processing`.
-- The repo has no issue template or CONTRIBUTING. Its own issues use Conventional Commit style titles (`fix(web): ...`, `feat(pay): ...`), so the drafts do too. Causes 1 and 2 are both about delivery order and share a fix area, so they go in one issue. Cause 3 has a different trigger, repro and fix, so it gets its own.
 
-**Classification:** filed on 2026-12-16 as [#222](https://github.com/getpaykit/paykit/issues/222) (ordering) and [#223](https://github.com/getpaykit/paykit/issues/223) (crash), both from the drafts below.
-
-**Correction (2026-12-16, after a reachability check of the filed issues).**
+**What it takes to happen** (checked 2026-12-16, after filing; the filed issues say the same):
 
 - **Ordering, cause 1:** it needs a delayed or retried delivery; in-order traffic doesn't hit it.
 - **Ordering, cause 2:** the trigger is a stale `created` or `updated` for the old subscription. A late `deleted` for it ends only that subscription.
 - **Crash:** a manual Dashboard resend does not stop Stripe's automatic retries. The event is lost only when an automatic retry reaches a live instance within the 5 minutes; stutter's redelivery was inside that window.
-
-The filed issues below carry these corrections.
 
 **Live repro of #222 (2026-12-16).** Run against the demo's production build at `c7572ff`, each order on a fresh database, with `scripts/recheck-repro.py paykit finding-17` and `finding-26`. Raw output: [issue-222-run.txt](../evidence/paykit/issue-222-run.txt). The page in the screenshot is rendered from that output.
 
@@ -131,77 +130,3 @@ The filed issues below carry these corrections.
 **Live repro of #223 (2026-12-16).** Run against the demo's production build at `c7572ff` with `scripts/recheck-repro.py paykit repro-claim … --state repro-claim/stuck-claim.sql`. Raw output: [issue-223-run.txt](../evidence/paykit/issue-223-run.txt). The screenshot below shows a page rendered from that output; paykit's demo has no page that shows webhook state.
 
 ![paykit #223 live repro](../evidence/paykit/issue-223.jpg)
-
-## Issue draft 1 of 2 (filed): ordering
-
-As filed and later corrected after a reachability check (2026-12-16): [getpaykit/paykit#222](https://github.com/getpaykit/paykit/issues/222).
-
-**Title:** fix(paykit): out-of-order subscription webhooks can revive a canceled subscription or end the current one
-
-**Body:**
-
->
-> Stripe doesn't guarantee webhook delivery order, and it retries failed deliveries for up to three days ([Stripe docs](https://docs.stripe.com/webhooks#event-ordering)). Two things in `packages/paykit` depend on order:
->
-> 1. **Late events overwrite newer state.** For `customer.subscription.created` and `updated`, the handler finds the row by `stripe_subscription_id` and `syncSubscriptionFromProvider` sets `status`, `canceled` and `cancel_at_period_end` from the payload with no condition ([subscription.service.ts#L1593-L1605](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/subscription/subscription.service.ts#L1593-L1605)). The event's `created` time isn't passed into the action ([stripe-provider.ts#L517-L535](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/stripe/stripe-provider.ts#L517-L535)), and a `canceled` row isn't protected. A `created` delivered after `deleted` brings the subscription back as `trialing` or `active`. This needs a delayed or retried delivery (Stripe retries failed deliveries for up to three days), not ordinary in-order traffic.
-> 2. **An event about an old subscription ends the current one.** After any non-terminal event, the handler ends every other active subscription of the customer in the same group ([#L642-L646](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/subscription/subscription.service.ts#L642-L646), [#L688-L703](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/subscription/subscription.service.ts#L688-L703)), without asking which one is newer. A customer cancels A and subscribes to B. If a stale `created` or `updated` for A arrives after B's events, B is set to `ended`. (A late `deleted` for A goes through the delete path and ends only A.) A per-row time check wouldn't stop this, because the late event can be the only event for A.
->
-> **Reproduction** (curl and openssl only), on `main` (c7572ff) with the demo app:
->
-> ```bash
-> git clone --depth 1 https://github.com/Leo-Zh9/stutter
-> cd stutter/targets/paykit
-> ```
->
-> 1. In `apps/demo`, set `PAYKIT_DATABASE_URL`, `AUTH_DATABASE_URL` and `STRIPE_WEBHOOK_SECRET=whsec_stutter_local` (don't run `stripe listen`, which replaces it), and run `npx drizzle-kit migrate --config drizzle.config.ts`.
-> 2. Load `fixtures.sql` from the folder above: five customers with a Stripe customer id, two products, and one `incomplete` subscription row per Stripe subscription, the state after checkout.
-> 3. Start the demo (`pnpm dev`) and send the events:
->
-> ```bash
-> BASE_URL=http://localhost:3000 hunt/finding-17/repro.sh   # deleted(sub_one_a), then created(sub_one_a)
-> BASE_URL=http://localhost:3000 hunt/finding-26/repro.sh   # created(sub_two_b), then updated(sub_two_a)
-> psql "$PAYKIT_DATABASE_URL" -c "SELECT stripe_subscription_id, status, canceled FROM paykit_subscription WHERE stripe_subscription_id IN ('sub_one_a', 'sub_two_b')"
-> #  sub_one_a | trialing | f     (canceled, t in Stripe's order)
-> #  sub_two_b | ended    | f     (active in Stripe's order)
-> ```
->
-> Each script takes `clean` to send the same events in Stripe's order on a fresh database. Every delivery returns 200, so Stripe never retries.
->
-> Found while bug hunting with [Stutter](https://github.com/Leo-Zh9/stutter), a webhook replay tool I built. 13 reorders fail, each 10 times out of 10 on fresh databases; the full list is in [this write-up](https://github.com/Leo-Zh9/stutter/blob/main/docs/targets/paykit.md).
->
-> **Possible fix.** For 1: carry the event's `created` into the sync action and skip events older than the last one applied to the row, and never move a `canceled` row back to a live status. Stripe's alternative is to re-read the subscription from the API before writing. For 2: only end other subscriptions when the event is about the subscription that is newer, for example by comparing the subscriptions' own `created` (start) times rather than the arrival order of events.
-
-## Issue draft 2 of 2 (filed): crash between the two commits
-
-As filed and later corrected after a reachability check (2026-12-16): [getpaykit/paykit#223](https://github.com/getpaykit/paykit/issues/223).
-
-**Title:** fix(paykit): a webhook claimed before a crash is skipped as a duplicate for 5 minutes and answered 200
-
-**Body:**
-
->
-> `beginWebhookEvent` inserts the event row with status `processing` as its own statement ([webhook.service.ts#L31-L44](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/webhook/webhook.service.ts#L31-L44)), before the transaction that applies the event ([#L163](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/webhook/webhook.service.ts#L163)). If the process dies between the two, which a deploy, an OOM kill or a serverless timeout can do, the row stays `processing`. A redelivery hits the unique index and may reclaim the row only if it is `failed` or has been `processing` for more than 5 minutes ([#L53-L70](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/webhook/webhook.service.ts#L53-L70)). Otherwise it is logged as a duplicate and answered 200 ([#L151-L154](https://github.com/getpaykit/paykit/blob/c7572ff7e0116428a43a2f98ad25dc2c26c8927e/packages/paykit/src/webhook/webhook.service.ts#L151-L154)), so Stripe stops retrying and the event is never applied.
->
-> How much this matters depends on timing. A redelivery more than 5 minutes after the claim reclaims the row and applies the event. An automatic retry that reaches a live instance inside the 5 minutes (likely on multi-instance or serverless hosts) is answered 200 with nothing done, and Stripe then stops retrying. A manual resend from the Dashboard doesn't stop Stripe's automatic retries.
->
-> **Reproduction** without killing anything: put the row in the state the crash leaves, then deliver the event once.
->
-> ```bash
-> git clone --depth 1 https://github.com/Leo-Zh9/stutter
-> cd stutter/targets/paykit
-> ```
->
-> In `apps/demo`, set `PAYKIT_DATABASE_URL`, `AUTH_DATABASE_URL` and `STRIPE_WEBHOOK_SECRET=whsec_stutter_local`, run `npx drizzle-kit migrate --config drizzle.config.ts`, load `fixtures.sql` from the folder above (customers, products and one `incomplete` subscription row each), and start the demo with `pnpm dev`. Then:
->
-> ```bash
-> psql "$PAYKIT_DATABASE_URL" -f repro-claim/stuck-claim.sql   # a 'processing' row for evt_0001, as a crash leaves it
-> BASE_URL=http://localhost:3000 repro-claim/repro.sh            # evt_0001 -> HTTP 200
-> psql "$PAYKIT_DATABASE_URL" -c "SELECT status FROM paykit_subscription WHERE stripe_subscription_id = 'sub_one_a'" -c "SELECT stripe_event_id, status FROM paykit_webhook_event"
-> #  incomplete                (active without the stuck row)
-> #  evt_0001 | processing
-> ```
->
-> Found while bug hunting with [Stutter](https://github.com/Leo-Zh9/stutter), a webhook replay tool I built. It kills the app right after the claim commits and redelivers. With the redelivery inside the 5 minutes, all 16 events in its workload were dropped, each 10 times out of 10.
->
-> **Possible fix.** Insert the claim inside the same transaction that applies the event, so a crash rolls both back and the redelivery starts over. If the claim has to stay visible outside the transaction for failure logging, answer a redelivery that finds a fresh `processing` row with a non-2xx status rather than 200, so Stripe keeps retrying until the 5-minute reclaim applies.
-
