@@ -3,6 +3,7 @@
 # stutter code were checked before. Markers are empty-ish artifacts, so nothing
 # needs write access to the repo.
 # Reads TARGET, REPO, REF, PR, FORCE and GH_TOKEN. Writes step outputs.
+# REF=latest-release means the tag of the newest release.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -25,6 +26,14 @@ seen() {
   [[ ! $id =~ ^[0-9]+$ ]] || echo "$id"
 }
 
+# A branch named hunt/<target> works on that target only.
+branch=${GITHUB_REF_NAME:-}
+if [[ $branch == hunt/* && -d targets/${branch#hunt/} && ${TARGET%-pr*} != "${branch#hunt/}" ]]; then
+  row "$REPO" - - - "not this branch's target, not run"
+  out action skip
+  exit 0
+fi
+
 if [ -n "${PR:-}" ]; then
   # A PR is tested as GitHub's merge of it into the current base branch.
   # Asking makes GitHub redo that merge; mergeable is null until it is done.
@@ -45,6 +54,10 @@ if [ -n "${PR:-}" ]; then
     out action skip
     exit 0
   fi
+fi
+
+if [ "${REF:-}" = latest-release ]; then
+  REF=refs/tags/$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
 fi
 
 sha=$(git ls-remote "https://github.com/$REPO" "${REF:-HEAD}" | cut -f1)
