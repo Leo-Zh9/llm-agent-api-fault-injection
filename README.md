@@ -19,7 +19,7 @@ Reports sent to other projects. As of 2026-12-29, a maintainer is working on one
 | [wasp-lang/open-saas](docs/targets/open-saas.md) | Paid credits are never granted if the server dies (a deploy, for example) between recording the webhook event and granting the credits | [#796](https://github.com/wasp-lang/open-saas/issues/796) | 2026-12-16 | Maintainer replied | 2026-12-29 (5 comments) |
 <!-- bugs:end -->
 
-On 2026-12-29 a wasp maintainer [took over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548) for open-saas #796.
+On 2026-12-29 a wasp maintainer opened a fix for open-saas #796 in [#813](https://github.com/wasp-lang/open-saas/pull/813).
 
 Found and not reported:
 

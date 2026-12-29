@@ -2,7 +2,7 @@
 
 stutter found that paid credits are lost for good if the server dies while granting them.
 
-**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). A wasp maintainer [is taking over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548). Not fixed yet: the 0.27 template (2026-12-23) still saves the event before granting the credits.
+**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). A wasp maintainer opened a fix in [#813](https://github.com/wasp-lang/open-saas/pull/813). Not merged yet: the 0.27 template (2026-12-23) still saves the event before granting the credits.
 
 | | |
 |---|---|
