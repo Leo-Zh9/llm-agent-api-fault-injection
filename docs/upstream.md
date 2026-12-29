@@ -4,7 +4,7 @@ Bugs that stutter found in other projects, ordered by how much they can hurt the
 
 | Impact on users | Report | Status on 2026-12-29 | Next step |
 |---|---|---|---|
-| A customer pays and never gets the credits | [open-saas #796](https://github.com/wasp-lang/open-saas/issues/796) | Open. A maintainer [is taking over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548) | Run stutter's fault cases against the fix when it appears |
+| A customer pays and never gets the credits | [open-saas #796](https://github.com/wasp-lang/open-saas/issues/796) | Open. A maintainer opened a fix, [#813](https://github.com/wasp-lang/open-saas/pull/813) | Run stutter's fault cases against the fix |
 | A webhook is answered 200 and never processed | [paykit #223](https://github.com/getpaykit/paykit/issues/223) | Open, no reply | Offer a fix |
 | A canceled subscription comes back, or the current one ends | [paykit #222](https://github.com/getpaykit/paykit/issues/222) | Open, no reply | Offer a fix |
 | A canceled subscription comes back and shows as current | [boxyhq #2590](https://github.com/boxyhq/saas-starter-kit/issues/2590) | Open, one suggestion from another user | Offer a fix |
@@ -15,7 +15,8 @@ Bugs that stutter found in other projects, ordered by how much they can hurt the
 1. What happens, and who it affects.
 2. The suspected cause.
 3. The steps to reproduce it.
-4. One line saying it was found with stutter, with a link.
+
+Reports do not mention or link to stutter.
 
 ## Status words in the README table
 
