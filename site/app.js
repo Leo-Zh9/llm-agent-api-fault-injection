@@ -3,7 +3,7 @@
 // this file only looks them up. Nothing is simulated.
 "use strict";
 
-const REPO = "https://github.com/Leo-Zh9/stutter";
+const REPO = "https://github.com/Leo-Zh9/llm-agent-api-fault-injection";
 
 // Which recorded runs each app shows. Paths are relative to the site root,
 // where the Pages workflow copies them from the repository unchanged.
