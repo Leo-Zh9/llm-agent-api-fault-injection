@@ -111,4 +111,4 @@ All before any live call. The sections above are unchanged except for one correc
 - Attribution: a violation is the model's only if a differing call decides that assertion, in faulted runs as well ([docs/agents.md](../../docs/agents.md#state-checks)).
 - Inventory also checks that each ordered item and quantity is on a shipment line.
 - `-mode` is no longer overridden by `STUTTER_MODEL_MODE`.
-- The scripted results were regenerated at this change. Every verdict count is unchanged; request sizes, timings and call counts moved slightly (support now 195 to 201 calls per trial), which does not change the estimate.
+- The scripted results were regenerated at this change. Every verdict count is unchanged; request sizes, timings and call counts moved slightly (support now 198 to 202 calls per trial), which does not change the estimate.
