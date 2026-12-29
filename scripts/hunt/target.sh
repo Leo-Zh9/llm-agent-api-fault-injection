@@ -80,17 +80,6 @@ paykit)
   SDK=.targets/paykit/packages/paykit/node_modules/stripe
   CANARY=("SELECT (count(*) > 0)::int FROM paykit_subscription WHERE status <> 'incomplete'")
   ;;
-sync-engine)
-  DIR=sync-engine REPO=stripe/sync-engine
-  clone .targets/sync-engine-pre https://github.com/$REPO
-  stage layout # the harness drives the fastify webhook server
-  test -f .targets/sync-engine-pre/packages/fastify-app/package.json
-  stage build
-  (cd .targets/sync-engine-pre && pnpm_ install --frozen-lockfile && pnpm_ build)
-  CFG=stutter.json HOOK=/webhooks
-  SDK=.targets/sync-engine-pre/packages/sync-engine/node_modules/stripe
-  CANARY=("SELECT (count(*) > 0)::int FROM stripe.subscriptions")
-  ;;
 talivia)
   DIR=talivia REPO=talivia-group/talivia
   clone .targets/talivia https://github.com/$REPO

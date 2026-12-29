@@ -17,11 +17,11 @@
 
 A PR target is skipped, with the reason in the table, once the PR is closed or conflicts with its base.
 
-**Targets.** wasp-lang/open-saas (main; a second entry for [PR 802](https://github.com/wasp-lang/open-saas/pull/802) is skipped since that PR was closed on 2026-12-29), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine, and medusajs/medusa (its latest release, installed from npm: admin payment capture and refund with the built-in system provider). Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh). Medusa's run also sends the same requests with plain HTTP, psql and kill ([targets/medusa/plain.mjs](../targets/medusa/plain.mjs)).
+**Targets.** wasp-lang/open-saas (main; a second entry for [PR 802](https://github.com/wasp-lang/open-saas/pull/802) is skipped since that PR was closed on 2026-12-29), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, and medusajs/medusa (its latest release, installed from npm: admin payment capture and refund with the built-in system provider). Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh). Medusa's run also sends the same requests with plain HTTP, psql and kill ([targets/medusa/plain.mjs](../targets/medusa/plain.mjs)).
 
 A push to a branch named `hunt/<target>` runs that target only.
 
-stripe/sync-engine has been BROKEN since the first run (2026-12-29): its default branch no longer has the fastify webhook server the harness drives. It needs a new harness, or removing from the matrix. Formance Ledger is in `targets/` but not in the workflow.
+[stripe/sync-engine](targets/sync-engine.md) is no longer run, because upstream removed the webhook server the harness drives. Formance Ledger is in `targets/` but not in the workflow.
 
 open-saas reads subscriptions back from Stripe while handling a webhook. The harness points the Stripe client at [a local stand-in](../targets/open-saas/fake-stripe.mjs) that answers with the final state of every subscription, so it says nothing about races between two of those reads.
 
@@ -32,7 +32,7 @@ Public logs show only the target, commit, counts, and the stage a BROKEN run sto
 ```bash
 scripts/fetch-findings.sh          # newest result per target, into hunt-results/
 less hunt-results/open-saas/hunt/REPORT.md
-less hunt-results/sync-engine-broken/run.log   # why something is BROKEN
+less hunt-results/open-saas-broken/run.log   # why something is BROKEN
 ```
 
 Artifacts last 90 days. Keep a copy of the key: without it the reports cannot be read. To replace it, make a new pair and commit the certificate:
