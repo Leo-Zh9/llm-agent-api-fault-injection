@@ -4,11 +4,11 @@
 
 **When it runs.** Every six hours, on push to `hunt/**`, and by hand (`gh workflow run hunt.yml`, add `-f force=true` to rerun everything). The schedule and the manual trigger work only once the workflow is on `main`. GitHub turns schedules off after 60 days without activity in the repository; re-enable the workflow on the Actions tab, or push a commit before then.
 
-**What a run does, per target.** It takes the newest commit of the upstream default branch. If that commit and this repository's harness code were both checked before, it stops there and names the run that has the result. Otherwise it builds the app, records a fresh trace, checks that the handler actually changed the database, and runs every single fault.
+**What a run does, per target.** It takes the newest commit of the upstream default branch (for Medusa, the latest release). If that commit and this repository's harness code were both checked before, it stops there and names the run that has the result. Otherwise it builds the app, records a fresh trace, checks that the handler actually changed the database, and runs every single fault.
 
 | Result | Meaning |
 |---|---|
-| pass | every fault that was judged ended in the same state as the clean run |
+| pass | every fault that was judged ended in the same state as the run without faults |
 | fail | some did not. Read the report before believing it |
 | N unstable | N faults ended differently when run a second time. They are counted as neither passed nor failed, so they are worth a look |
 | BROKEN | the harness could not build, boot or finish, so there is no result. The job is red and is retried once a day |
