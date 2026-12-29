@@ -1,0 +1,16 @@
+{
+  "name": "miniagent-claude",
+  "start": [".venv/bin/python", "app.py", "--port", "{PORT}"],
+  "env": ["DATABASE_URL={DATABASE_URL_SOCKET}", "ANTHROPIC_BASE_URL={MODEL_URL}", "ANTHROPIC_API_KEY=sk-stutter-placeholder", "MINIAGENT_CLAUDE_MODEL=claude-haiku-5-5"],
+  "health": "/healthz",
+  "start_timeout": "40s",
+  "prepare": {"migrate_cmd": [".venv/bin/python", "app.py", "--migrate"], "migrate_env": ["DATABASE_URL={DATABASE_URL_SOCKET}"]},
+  "ignore_tables": ["checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"],
+  "ignore": ["chat_requests.response.reply"],
+  "retry_rules": [
+    {"method": "POST", "path": "/chat", "body_key": "message_id"},
+    {"method": "POST", "path": "/threads/*/approve", "resume": {"thread": "path:2"}}
+  ],
+  "model": {"mode": "replay", "cassette": "claude-cassette.jsonl"},
+  "trace": "claude-trace.jsonl"
+}

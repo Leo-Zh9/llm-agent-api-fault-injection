@@ -159,17 +159,38 @@ def issue_refund(order_id: int, amount_cents: int, config: RunnableConfig) -> st
 
 
 TOOLS = [lookup_order, add_order_note, issue_refund]
-model = ChatOpenAI(
-    model="gpt-4o-mini",
-    base_url=os.environ.get("OPENAI_BASE_URL"),
-    api_key=os.environ.get("OPENAI_API_KEY", "sk-unused"),
-    temperature=0,
-    max_retries=0,
-).bind_tools(TOOLS)
+SYSTEM = "You are a support agent for a small shop."
+# Opt-in: naming a Claude model talks to the Anthropic Messages API instead
+# (ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY).
+CLAUDE = os.environ.get("MINIAGENT_CLAUDE_MODEL")
+
+if CLAUDE:
+    from langchain_anthropic import ChatAnthropic
+
+    # A real model has to be told what the scripted one takes for granted.
+    SYSTEM += (
+        " Carry out requests with the tools, without asking for confirmation."
+        " issue_refund asks a human for approval itself. Look the order up before refunding it,"
+        " and refund the order's total unless an amount is given."
+    )
+    model = ChatAnthropic(
+        model=CLAUDE,
+        max_tokens=2048,
+        max_retries=0,
+        streaming=os.environ.get("MINIAGENT_CLAUDE_STREAM") == "1",
+    ).bind_tools(TOOLS)
+else:
+    model = ChatOpenAI(
+        model="gpt-4o-mini",
+        base_url=os.environ.get("OPENAI_BASE_URL"),
+        api_key=os.environ.get("OPENAI_API_KEY", "sk-unused"),
+        temperature=0,
+        max_retries=0,
+    ).bind_tools(TOOLS)
 
 
 def agent(state: MessagesState):
-    return {"messages": [model.invoke([("system", "You are a support agent for a small shop.")] + state["messages"])]}
+    return {"messages": [model.invoke([("system", SYSTEM)] + state["messages"])]}
 
 
 builder = StateGraph(MessagesState)
@@ -210,7 +231,8 @@ def view(thread_id):
     st = graph.get_state({"configurable": {"thread_id": thread_id}})
     msgs = st.values.get("messages", []) if st.values else []
     last = msgs[-1].content if msgs else ""
-    out = {"thread_id": thread_id, "reply": last if isinstance(last, str) else json.dumps(last)}
+    # Claude replies are lists of blocks; their text is the reply.
+    out = {"thread_id": thread_id, "reply": last if isinstance(last, str) else str(msgs[-1].text)}
     if st.interrupts:
         out["status"] = "awaiting_approval"
         out["approval"] = st.interrupts[0].value

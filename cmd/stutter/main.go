@@ -15,11 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Leo-Zh9/stutter/internal/agentstub"
 	"github.com/Leo-Zh9/stutter/internal/bench"
 	"github.com/Leo-Zh9/stutter/internal/config"
 	"github.com/Leo-Zh9/stutter/internal/explore"
 	"github.com/Leo-Zh9/stutter/internal/hunt"
+	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
 	"github.com/Leo-Zh9/stutter/internal/replay"
 	"github.com/Leo-Zh9/stutter/internal/target"
@@ -33,7 +33,7 @@ const usage = `stutter: find retry bugs by replaying traffic under faults
   stutter hunt    -config stutter.json [-out DIR] [-env K=V,...]   every single fault, shrink, report, curl repros
   stutter check   -config stutter.json -fault 'crash(#3@commit2)' [-env K=V,...] [-n N]
                   one schedule against the fault-free run: fired, diverged, diff
-  stutter model   -config stutter.json   serve the scripted model until killed; prints its base URL
+  stutter model   -config stutter.json   serve the config's model until killed; prints its base URL
   stutter bench   [-config targets/minipay/stutter.json] [-out results]
 
 In WORKLOAD, {proxy} is replaced with the recording proxy's base URL.
@@ -65,6 +65,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	exit(0)
 }
 
 func splitEnv(s string) []string {
@@ -84,8 +85,7 @@ func record(ctx context.Context, root string, args []string) {
 	if len(workload) == 0 {
 		fail("record needs a workload command after --")
 	}
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *out == "" {
 		*out = cfg.Path(cfg.Trace)
 	}
@@ -98,16 +98,12 @@ func record(ctx context.Context, root string, args []string) {
 	must(err)
 	defer env.Drop(ctx, db)
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
-	if cfg.Script() != nil {
-		stub, err := agentstub.Start(cfg.Script())
+	modelDone := func() error { return nil }
+	if cfg.Model != nil {
+		url, done, err := cfg.StartModel(tpl)
 		must(err)
-		defer stub.Close()
-		dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
-		defer func() {
-			if n := stub.Misses(); n > 0 {
-				fmt.Fprintf(os.Stderr, "warning: %d model calls left the script; the trace will not replay\n", n)
-			}
-		}()
+		modelDone = done
+		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, cfg.Spec(extra), dbFor)
 	must(err)
@@ -124,7 +120,17 @@ func record(ctx context.Context, root string, args []string) {
 	cmd := exec.Command(workload[0], workload[1:]...)
 	cmd.Env = target.InheritedEnv()
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	must(cmd.Run())
+	err = cmd.Run()
+	// Waits for replies still being paid for.
+	proc.Stop()
+	modelErr := modelDone()
+	if modelErr != nil && cfg.Proxy() != nil {
+		fail("model: " + modelErr.Error())
+	}
+	if modelErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v; the trace will not replay\n", modelErr)
+	}
+	must(err)
 	entries := rec.Entries()
 	must(trace.Write(*out, entries))
 	fmt.Printf("recorded %d requests to %s\n", len(entries), *out)
@@ -140,8 +146,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=key-ignored)")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *tracePath == "" {
 		*tracePath = cfg.Path(cfg.Trace)
 	}
@@ -196,7 +201,8 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	for _, d := range r.Check(ctx, min, *seed).Diff {
 		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 	}
-	os.Exit(1)
+	must(r.ModelErr())
+	exit(1)
 }
 
 func benchCmd(ctx context.Context, root string, args []string) {
@@ -208,8 +214,7 @@ func benchCmd(ctx context.Context, root string, args []string) {
 	trials := fs.Int("trials", 100, "trials per arm in the barrier experiment")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	res, err := bench.Run(ctx, bench.Config{
 		Root: root, Target: cfg, Lanes: *lanes, Random: *random,
 		Trials: *trials, Seed: *seed, OutDir: *out,
@@ -230,8 +235,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=approval-no-claim)")
 	fs.Parse(args)
 	extra := splitEnv(*envs)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *out == "" {
 		*out = cfg.Path("hunt")
 	}
@@ -252,15 +256,15 @@ func huntCmd(ctx context.Context, root string, args []string) {
 			continue
 		}
 		say(fmt.Sprintf("finding %d: running repro.sh 10 times", i+1))
-		n, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
+		n, diverged, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
 		must(err)
-		res.Findings[i].CurlRepro = n
+		res.Findings[i].CurlRepro, res.Findings[i].CurlDiverged = n, diverged
 		res.Findings[i].Dir, _ = filepath.Rel(*out, res.Findings[i].Dir)
 	}
 	must(hunt.Write(*out, res))
 	fmt.Print(hunt.Markdown(res))
 	if len(res.Findings) > 0 {
-		os.Exit(1)
+		exit(1)
 	}
 }
 
@@ -272,8 +276,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	n := fs.Int("n", 1, "runs")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	env, err := pgenv.FromRepo(root)
 	must(err)
 	extra := splitEnv(*envs)
@@ -300,7 +303,11 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		}
 		fmt.Printf("run %d: fired=%v diverged=%v failed=%v\n", i+1, o.Fired, o.Diverged, o.Failed)
 		if len(o.Why) > 0 {
-			fmt.Printf("  not fired: %s\n", strings.Join(o.Why, "; "))
+			label := "not fired"
+			if o.Diverged {
+				label = "diverged"
+			}
+			fmt.Printf("  %s: %s\n", label, strings.Join(o.Why, "; "))
 		}
 		if o.Failed {
 			failed++
@@ -310,24 +317,39 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		}
 	}
 	if failed > 0 {
-		os.Exit(1)
+		exit(1)
 	}
 }
 
-// modelCmd serves a config's scripted model, so a finding's repro.sh can be
-// run by hand against a service started with OPENAI_BASE_URL set to it.
+// claude is the loaded config's Claude proxy, if it uses one.
+var claude *modelproxy.Proxy
+
+func load(path string) *config.Config {
+	cfg, err := config.Load(path)
+	must(err)
+	claude = cfg.Proxy()
+	return cfg
+}
+
+// exit ends every command, however it went, with what the Claude proxy did and
+// spent.
+func exit(code int) {
+	if claude != nil {
+		fmt.Fprintln(os.Stderr, claude.Summary())
+	}
+	os.Exit(code)
+}
+
+// modelCmd serves a config's model, so a finding's repro.sh can be
+// run by hand against a service started with its model base URL set to it.
 func modelCmd(args []string) {
 	fs := flag.NewFlagSet("model", flag.ExitOnError)
-	cfgPath := fs.String("config", "stutter.json", "target config with a model script")
+	cfgPath := fs.String("config", "stutter.json", "target config with a model")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
+	cfg := load(*cfgPath)
+	url, _, err := cfg.StartModel("")
 	must(err)
-	if cfg.Script() == nil {
-		fail("the config has no model script")
-	}
-	stub, err := agentstub.Start(cfg.Script())
-	must(err)
-	fmt.Println(stub.URL)
+	fmt.Println(url)
 	select {}
 }
 
@@ -343,7 +365,7 @@ func needsProxy(s replay.Schedule) bool {
 
 func fail(msg string) {
 	fmt.Fprintln(os.Stderr, "stutter:", msg)
-	os.Exit(2)
+	exit(2)
 }
 
 func must(err error) {

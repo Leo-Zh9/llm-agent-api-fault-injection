@@ -67,3 +67,30 @@ Then explore it:
 ```
 
 Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` stutter itself failed.
+
+## Claude, recorded and replayed
+
+A service that calls the Anthropic Messages API can run against stutter's proxy. Point it there in `env` and give it a placeholder key:
+
+```json
+"env": ["ANTHROPIC_BASE_URL={MODEL_URL}", "ANTHROPIC_API_KEY=sk-stutter-placeholder"],
+"model": {"mode": "replay", "cassette": "cassette.jsonl", "budget_usd": 5}
+```
+
+Record mode spends money. Put the real key in a file only you can read, and set a cap:
+
+```bash
+export STUTTER_ANTHROPIC_KEY_FILE=$HOME/.stutter/anthropic-key
+export STUTTER_BUDGET_USD=1      # start small; the smaller of this and model.budget_usd applies
+make pg build miniagent
+C=targets/miniagent/stutter.claude.json
+
+# record the trace and the fault-free replies
+STUTTER_MODEL_MODE=record ./bin/stutter record -config $C -- targets/miniagent/.venv/bin/python targets/miniagent/workload.py {proxy}
+# hunt, asking Claude for requests only the faults produce
+STUTTER_MODEL_MODE=record ./bin/stutter hunt -config $C -out .targets/claude-hunt
+# the same again, offline and free
+./bin/stutter hunt -config $C -out .targets/claude-hunt-offline
+```
+
+Each command ends by printing what was forwarded and the ledger's total. The cap is the total of the ledger (`~/.stutter/spend.jsonl`, or `STUTTER_SPEND_LEDGER`) across all runs, not per command. To record again from scratch, delete the cassette. How requests are matched and what the limits are: [agents.md](agents.md#recorded-claude-replies).

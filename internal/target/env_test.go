@@ -29,3 +29,28 @@ func TestStartKeepsCallerCredentialsFromTarget(t *testing.T) {
 		t.Fatalf("got %q, want it to contain %q", err, want)
 	}
 }
+
+func TestAPIKeyNeverReachesChildren(t *testing.T) {
+	t.Setenv("STUTTER_ANTHROPIC_KEY_FILE", "/somewhere/key")
+	t.Setenv("MY_PROVIDER", "Bearer sk-ant-withheld-value")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-withheld-value")
+	t.Setenv("STUTTER_PASS_ENV", "STUTTER_ANTHROPIC_KEY_FILE,ANTHROPIC_API_KEY")
+	Withhold("sk-ant-withheld-value")
+	for _, kv := range InheritedEnv() {
+		if strings.Contains(kv, "withheld-value") || strings.HasPrefix(kv, "STUTTER_ANTHROPIC_KEY_FILE=") {
+			t.Errorf("child would get %s", kv)
+		}
+	}
+}
+
+// A placeholder key must not take every variable that happens to contain it.
+func TestShortKeyWithholdsOnlyItself(t *testing.T) {
+	t.Setenv("LONGER_VALUE", "abc-placeholder")
+	t.Setenv("SOME_PATH", "/x/abc/y")
+	t.Setenv("SAME_VALUE", "abc")
+	Withhold("abc")
+	env := strings.Join(InheritedEnv(), "\n")
+	if !strings.Contains(env, "SOME_PATH=/x/abc/y") || !strings.Contains(env, "LONGER_VALUE=") || strings.Contains(env, "SAME_VALUE=") {
+		t.Fatal(env)
+	}
+}
