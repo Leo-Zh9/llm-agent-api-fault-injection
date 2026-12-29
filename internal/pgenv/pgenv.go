@@ -4,6 +4,7 @@ package pgenv
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"net/url"
@@ -145,7 +146,11 @@ func FromRepo(root string) (*Env, error) {
 }
 
 func connect(s Server, adminDB string) (*Env, error) {
-	e := &Env{Server: s, prefix: fmt.Sprintf("r%d_", os.Getpid())}
+	// Containers that share a server also share process ids, and a killed run
+	// leaves its databases behind, so the pid alone is not unique.
+	var id [4]byte
+	rand.Read(id[:])
+	e := &Env{Server: s, prefix: fmt.Sprintf("r%d_%x_", os.Getpid(), id)}
 	cfg, err := pgxpool.ParseConfig(e.DSN(quoteDSN(adminDB)))
 	if err != nil {
 		return nil, err
