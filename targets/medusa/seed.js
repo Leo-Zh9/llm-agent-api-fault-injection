@@ -10,7 +10,7 @@ const {
 } = require("@medusajs/medusa/core-flows")
 const { Modules, generateJwtToken } = require("@medusajs/framework/utils")
 
-module.exports = async ({ container }) => {
+exports.default = async ({ container }) => {
   const users = container.resolve(Modules.USER)
   const auth = container.resolve(Modules.AUTH)
   const payments = container.resolve(Modules.PAYMENT)
