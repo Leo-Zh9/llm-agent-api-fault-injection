@@ -287,6 +287,9 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	holds := false
 	for i := range s.Faults {
 		if s.Faults[i].Type == Crash {
+			if crash != nil {
+				return Result{Err: errors.New("a schedule can hold only one crash")}
+			}
 			crash = &s.Faults[i]
 		}
 		holds = holds || s.Faults[i].Type == ConcurrentAt
@@ -402,7 +405,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		// A fresh connection per request: a service may close a kept-alive
 		// connection after an error, and reusing it would turn the next
 		// request into a transport error the service never caused.
-		http: &http.Client{Timeout: cfg.RequestTimeout, Transport: &http.Transport{DisableKeepAlives: true}},
+		http: httpClient(cfg.RequestTimeout),
 		rng:  rand.New(rand.NewSource(seed)), subst: map[string]string{}, nums: map[int64]int64{}, dbName: db,
 	}
 	if len(conc) > 0 && cfg.Barrier {
@@ -665,6 +668,13 @@ func (c *client) mayRetry() bool {
 	return true
 }
 
+// httpClient sends one request per connection and, like the recording proxy,
+// takes a redirect as the answer: the trace holds the request that followed it.
+func httpClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // once sends a single attempt and reads the full response.
 func (c *client) once(ctx context.Context, e trace.Entry) (response, error) {
 	return c.onceWith(ctx, e, c.http)
@@ -771,7 +781,7 @@ func (c *client) crashed(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, 
 func (c *client) held(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, k int) (response, bool, string, error) {
 	// A may be parked for HoldTimeout, so the default 10s client timeout
 	// would cut it off and pose as a transport error.
-	hc := &http.Client{Timeout: c.cfg.HoldTimeout + max(20*time.Second, c.cfg.RequestTimeout), Transport: &http.Transport{DisableKeepAlives: true}}
+	hc := httpClient(c.cfg.HoldTimeout + max(20*time.Second, c.cfg.RequestTimeout))
 	heldCh, release := px.ArmHold(e.Seq, k)
 	defer release()
 	type out struct {
@@ -993,9 +1003,12 @@ func (c *client) rewrite(body json.RawMessage) []byte {
 	if dec.Decode(&v) != nil {
 		return body
 	}
-	v = c.substAll(v)
-	b, _ := json.Marshal(v)
-	return b
+	before, _ := json.Marshal(v)
+	after, _ := json.Marshal(c.substAll(v))
+	if bytes.Equal(before, after) {
+		return body // as recorded, since a signature may cover the exact bytes
+	}
+	return after
 }
 
 func (c *client) substAll(v any) any {
@@ -1055,18 +1068,36 @@ func (c *client) subst1(s string) string {
 	return s
 }
 
+// rewritePath puts live ids in place of recorded path segments and query
+// parameter values.
 func (c *client) rewritePath(p string) string {
-	parts := strings.Split(p, "/")
-	for i, s := range parts {
+	live := func(s string) string {
 		if y, ok := c.subst[s]; ok {
-			parts[i] = y
-		} else if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return y
+		}
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 			if y, ok := c.nums[n]; ok {
-				parts[i] = strconv.FormatInt(y, 10)
+				return strconv.FormatInt(y, 10)
 			}
 		}
+		return s
 	}
-	return strings.Join(parts, "/")
+	path, query, hasQuery := strings.Cut(p, "?")
+	parts := strings.Split(path, "/")
+	for i, s := range parts {
+		parts[i] = live(s)
+	}
+	path = strings.Join(parts, "/")
+	if !hasQuery {
+		return path
+	}
+	params := strings.Split(query, "&")
+	for i, s := range params {
+		if k, v, ok := strings.Cut(s, "="); ok {
+			params[i] = k + "=" + live(v)
+		}
+	}
+	return path + "?" + strings.Join(params, "&")
 }
 
 // Space says which faults a trace admits.
