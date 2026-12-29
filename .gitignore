@@ -1,4 +1,5 @@
 bin/
+.demo-results/
 .pgdata/
 .pgsock/
 .pgbin

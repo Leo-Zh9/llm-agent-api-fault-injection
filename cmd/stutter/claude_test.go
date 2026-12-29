@@ -256,7 +256,7 @@ func TestMiniagentRecordThenReplayClaude(t *testing.T) {
 			// A second approval is told "already handled", which the model
 			// was never asked about: offline that run has no verdict. Record
 			// mode asks once, and the same check is then offline too.
-			check(nil, "", "concurrent(#1)", 0, diverged)
+			check(nil, "", "concurrent(#1)", 2, diverged)
 			check(record, "", "concurrent(#1)", 0, passes)
 			up.Close()
 			check(nil, "", "concurrent(#1)", 0, passes)

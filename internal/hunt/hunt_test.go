@@ -36,7 +36,7 @@ func TestReproScript(t *testing.T) {
 			{Seq: 1, Kind: trace.Webhook, Method: "PUT", Path: "/hook", Body: []byte(`{"id":"evt_b","note":"100% \"quoted\""}`)},
 		}
 		s := replay.Schedule{Seqs: []int{0, 1}, Faults: []replay.Fault{{Type: replay.Reorder, Seq: 0, Seq2: 1}}}
-		if err := WriteRepro(filepath.Join(dir, "f"), cfg, tr, s); err != nil {
+		if err := WriteRepro(filepath.Join(dir, "f"), cfg, tr, s, nil); err != nil {
 			t.Fatal(err)
 		}
 		var mu sync.Mutex
@@ -56,7 +56,7 @@ func TestReproScript(t *testing.T) {
 			got = append(got, r.Method+" "+string(b))
 			mu.Unlock()
 		}))
-		cmd := exec.Command("bash", filepath.Join(dir, "f", "repro.sh"), "faulted")
+		cmd := exec.Command("sh", filepath.Join(dir, "f", "repro.sh"), "faulted")
 		cmd.Env = append(os.Environ(), "BASE_URL="+srv.URL)
 		out, err := cmd.CombinedOutput()
 		srv.Close()

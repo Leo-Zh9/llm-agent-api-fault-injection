@@ -19,7 +19,7 @@ func setup(t *testing.T) (*pgproxy.Proxy, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { env.Drop(ctx, "tpl_test_pgproxy") })
-	p, err := pgproxy.New(env.SocketDir, env.Port, false)
+	p, err := pgproxy.New(env.Host, env.Port, false)
 	if err != nil {
 		t.Fatal(err)
 	}

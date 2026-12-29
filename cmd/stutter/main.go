@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -37,7 +38,7 @@ const usage = `stutter: find retry bugs by replaying traffic under faults
   stutter bench   [-config targets/minipay/stutter.json] [-out results]
 
 In WORKLOAD, {proxy} is replaced with the recording proxy's base URL.
-Exit codes: 0 no failure found, 1 failure found, 2 tool error.
+Exit codes: 0 no failure found, 1 failure found, 2 no verdict (tool error, or nothing was tested).
 `
 
 func main() {
@@ -96,22 +97,36 @@ func record(ctx context.Context, root string, args []string) {
 	must(cfg.PrepareTemplate(ctx, env, tpl, extra))
 	db, err := env.Clone(ctx, tpl)
 	must(err)
-	defer env.Drop(ctx, db)
+	ok := func(err error) { // fail exits without running defers
+		if err != nil {
+			env.Drop(ctx, db)
+			fail(err.Error())
+		}
+	}
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
 	modelDone := func() error { return nil }
 	if cfg.Model != nil {
 		url, done, err := cfg.StartModel(tpl)
-		must(err)
+		ok(err)
 		modelDone = done
 		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, cfg.Spec(extra), dbFor)
-	must(err)
-	defer proc.Stop()
+	ok(err)
 	up, _ := url.Parse(proc.BaseURL)
-	rec := trace.NewRecorder(up, cfg.Webhooks.Prefix, cfg.KeyHeader)
+	var supplied []string
+	for h := range cfg.Headers {
+		supplied = append(supplied, h)
+	}
+	if cfg.Webhooks.Header != "" && cfg.Webhooks.Signing != "" {
+		supplied = append(supplied, cfg.Webhooks.Header)
+	}
+	rec := trace.NewRecorder(up, cfg.Webhooks.Prefix, supplied...)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
-	must(err)
+	if err != nil {
+		proc.Stop()
+	}
+	ok(err)
 	go http.Serve(l, rec)
 	proxy := "http://" + l.Addr().String()
 	for i, a := range workload {
@@ -123,6 +138,7 @@ func record(ctx context.Context, root string, args []string) {
 	err = cmd.Run()
 	// Waits for replies still being paid for.
 	proc.Stop()
+	env.Drop(ctx, db)
 	modelErr := modelDone()
 	if modelErr != nil && cfg.Proxy() != nil {
 		fail("model: " + modelErr.Error())
@@ -132,6 +148,9 @@ func record(ctx context.Context, root string, args []string) {
 	}
 	must(err)
 	entries := rec.Entries()
+	if len(entries) == 0 {
+		fail("the workload sent nothing through the proxy; have it use {proxy} as the service's base URL")
+	}
 	must(trace.Write(*out, entries))
 	fmt.Printf("recorded %d requests to %s\n", len(entries), *out)
 }
@@ -142,6 +161,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	tracePath := fs.String("trace", "", "trace file (default: the config's trace)")
 	random := fs.Int("random", 200, "random multi-fault schedules after the single-fault sweep")
 	lanes := fs.Int("lanes", 8, "parallel replays")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	noBarrier := fs.Bool("no-barrier", false, "send concurrent duplicates without the lock barrier")
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=key-ignored)")
 	seed := fs.Int64("seed", 1, "seed")
@@ -159,7 +179,8 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	must(err)
 	rc := cfg.Replay(env, tpl, extra)
 	rc.Barrier = !*noBarrier
-	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed}
+	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed, AllowStatusChanges: *allow}
+	must(r.Testable())
 	must(r.CheckStable(ctx))
 	sp := cfg.Space()
 	for _, rule := range cfg.RetryRules {
@@ -172,6 +193,9 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	}
 	scheds := explore.Schedules(tr, sp, *seed, *random)
 	fmt.Printf("%d requests, %d schedules\n", len(tr), len(scheds))
+	if note := replay.ReorderNote(tr, sp); note != "" {
+		fmt.Println(note)
+	}
 	idx, outs := r.FirstFailure(ctx, scheds)
 	for _, o := range outs {
 		if o.Err != "" {
@@ -189,17 +213,21 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	}
 	if idx < 0 {
 		fmt.Printf("no fault changed the final state in %d runs (%d fired, %d did not fire, %d diverged)\n", len(outs), fired, len(outs)-fired-diverged, diverged)
+		if fired == 0 {
+			fail(hunt.NothingFired)
+		}
 		return
 	}
 	fmt.Printf("run %d of %d changed the final state; shrinking\n", idx+1, len(scheds))
 	min, st := r.Shrink(ctx, outs[idx].Schedule, 3)
 	fmt.Printf("shrunk %d -> %d elements (%d candidates)\n\n", st.ElementsBefore, st.ElementsAfter, st.Candidates)
+	red := hunt.Redactor(cfg, tr)
 	for _, l := range bench.Describe(tr, min, cfg.KeyHeader) {
-		fmt.Println("  " + l)
+		fmt.Println("  " + red.Line(l))
 	}
 	fmt.Println()
 	for _, d := range r.Check(ctx, min, *seed).Diff {
-		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
+		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, red.Line(d.Row))
 	}
 	must(r.ModelErr())
 	exit(1)
@@ -231,6 +259,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	out := fs.String("out", "", "output directory (default: hunt/ next to the config)")
 	lanes := fs.Int("lanes", 6, "parallel replays")
 	seed := fs.Int64("seed", 1, "seed")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	noCrash := fs.Bool("no-crash", false, "skip crash-point faults")
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=approval-no-claim)")
 	fs.Parse(args)
@@ -245,10 +274,11 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	must(cfg.PrepareTemplate(ctx, env, tpl, extra))
 	tr, err := trace.Read(cfg.Path(cfg.Trace))
 	must(err)
-	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed}
+	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed, AllowStatusChanges: *allow}
 	say := func(s string) { fmt.Fprintln(os.Stderr, "hunt:", s) }
 	res, err := hunt.Run(ctx, cfg, r, *out, !*noCrash, say)
 	must(err)
+	red := hunt.Redactor(cfg, tr)
 	for i := range res.Findings {
 		if needsProxy(res.Findings[i].Minimal) {
 			res.Findings[i].CurlRepro = -1 // a crash point or a held commit cannot be reproduced with curl
@@ -257,7 +287,14 @@ func huntCmd(ctx context.Context, root string, args []string) {
 		}
 		say(fmt.Sprintf("finding %d: running repro.sh 10 times", i+1))
 		n, diverged, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
+		if errors.Is(err, hunt.ErrScript) {
+			// The finding stands on its replays; losing the report over this would hide it.
+			res.Findings[i].CurlError = red.Line(err.Error())
+			say(res.Findings[i].CurlError)
+			err = nil
+		}
 		must(err)
+		must(hunt.NoteTrials(res.Findings[i].Dir, n, diverged, 10, res.Findings[i].CurlError != ""))
 		res.Findings[i].CurlRepro, res.Findings[i].CurlDiverged = n, diverged
 		res.Findings[i].Dir, _ = filepath.Rel(*out, res.Findings[i].Dir)
 	}
@@ -265,6 +302,9 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	fmt.Print(hunt.Markdown(res))
 	if len(res.Findings) > 0 || res.Checks.Failed() {
 		exit(1)
+	}
+	if res.Fired() == 0 {
+		fail(hunt.NothingFired)
 	}
 }
 
@@ -274,6 +314,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	faultArg := fs.String("fault", "", "faults, e.g. 'lost(#2)', 'concurrent(#1@commit2)' or 'crash(#0@commit3),concurrent(#4)'")
 	envs := fs.String("env", "", "extra env for the service, comma separated")
 	n := fs.Int("n", 1, "runs")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
 	cfg := load(*cfgPath)
@@ -293,9 +334,12 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		must(err)
 		faults = append(faults, pf)
 	}
-	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed}
+	if len(faults) == 0 && cfg.Checks == nil {
+		fail("check needs -fault")
+	}
+	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed, AllowStatusChanges: *allow}
 	must(r.CheckStable(ctx))
-	failed := 0
+	failed, fired := 0, 0
 	normal := r.Normal(replay.Full(tr).Seqs)
 	for _, d := range normal.Deviations {
 		fmt.Println("fault-free run, model: " + d)
@@ -304,6 +348,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		failed++
 		fmt.Println("fault-free run: " + v.String())
 	}
+	red := hunt.Redactor(cfg, tr)
 	for i := 0; i < *n; i++ {
 		o := r.Check(ctx, replay.Full(tr, faults...), *seed+int64(i))
 		if o.Err != "" {
@@ -317,6 +362,9 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			}
 			fmt.Printf("  %s: %s\n", label, strings.Join(o.Why, "; "))
 		}
+		if o.Fired {
+			fired++
+		}
 		if o.Failed || len(o.Violations) > 0 {
 			failed++
 		}
@@ -324,11 +372,14 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			fmt.Println("  " + v.String())
 		}
 		for _, d := range o.Diff {
-			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
+			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, red.Line(d.Row))
 		}
 	}
 	if failed > 0 {
 		exit(1)
+	}
+	if fired == 0 {
+		fail(hunt.NothingFired)
 	}
 }
 

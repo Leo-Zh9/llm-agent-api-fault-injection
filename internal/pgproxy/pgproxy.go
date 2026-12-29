@@ -43,7 +43,8 @@ const (
 	cancelRequest = 80877102
 )
 
-// Proxy forwards to the local PostgreSQL socket or loopback TCP listener.
+// Proxy forwards to a PostgreSQL unix socket or TCP listener. It speaks no
+// TLS on either side; password authentication passes through it.
 type Proxy struct {
 	Dir      string // directory holding .s.PGSQL.<port>; use as libpq host
 	Port     string
@@ -85,13 +86,14 @@ func (p *Proxy) dropped() <-chan struct{} {
 	return p.drop
 }
 
-// New starts a proxy to the PostgreSQL socket in upstreamDir/.s.PGSQL.<port>.
-// If upstreamDir is 127.0.0.1, both proxy legs use loopback TCP instead.
-func New(upstreamDir, port string, tcp bool) (*Proxy, error) {
+// New starts a proxy to PostgreSQL at host, port. An absolute path is a unix
+// socket directory; anything else is a TCP host, and then the proxy listens
+// on loopback TCP only.
+func New(host, port string, tcp bool) (*Proxy, error) {
 	p := &Proxy{Port: port, conns: map[net.Conn]bool{}, window: -1,
 		commits: map[int]int{}, crashed: make(chan struct{}), drop: make(chan struct{})}
-	if upstreamDir == "127.0.0.1" {
-		p.network, p.upstream = "tcp", net.JoinHostPort(upstreamDir, port)
+	if !strings.HasPrefix(host, "/") {
+		p.network, p.upstream = "tcp", net.JoinHostPort(host, port)
 		tcp = true
 	} else {
 		dir, err := os.MkdirTemp("", "stp")
@@ -99,7 +101,7 @@ func New(upstreamDir, port string, tcp bool) (*Proxy, error) {
 			return nil, err
 		}
 		p.Dir = dir
-		p.network, p.upstream = "unix", filepath.Join(upstreamDir, ".s.PGSQL."+port)
+		p.network, p.upstream = "unix", filepath.Join(host, ".s.PGSQL."+port)
 		ul, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL."+port))
 		if err != nil {
 			p.Close()

@@ -115,7 +115,8 @@ type Config struct {
 	// framework's own bookkeeping, such as a checkpointer's tables.
 	IgnoreTables []string `json:"ignore_tables,omitempty"`
 	// Headers are sent on every replayed request (a static test token, for
-	// example). Values may use ${ENV} references; they are never recorded.
+	// example), over the recorded header of the same name. Values may use
+	// ${ENV} references; they are never recorded.
 	Headers map[string]string `json:"headers,omitempty"`
 	// RetryRules widen which API calls the client may retry (trace.Rule).
 	RetryRules []trace.Rule `json:"retry_rules,omitempty"`
@@ -385,7 +386,7 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 			cmd.Env = append(cmd.Env, r.Replace(e))
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("migrate_cmd: %w\n%s", err, out)
+			return fmt.Errorf("migrate_cmd: %w\n%s", err, target.HidePasswords(string(out)))
 		}
 	}
 	if len(p.SetupRequests) > 0 {

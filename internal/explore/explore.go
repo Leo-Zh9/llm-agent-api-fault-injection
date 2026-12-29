@@ -25,6 +25,10 @@ type Runner struct {
 	Trace []trace.Entry
 	Lanes int
 	Seed  int64
+	// AllowStatusChanges lets the fault-free replay end requests with other
+	// statuses than the trace recorded: for a trace replayed on purpose
+	// against a different build.
+	AllowStatusChanges bool
 
 	mu        sync.Mutex
 	baselines map[string]*oracle.Canon
@@ -140,6 +144,31 @@ func (r *Runner) Baseline(ctx context.Context, seqs []int) (*oracle.Canon, error
 // mean the target has nondeterminism the catalog rule cannot see; the
 // offending columns are named so they can be marked in Options.Ignore.
 func (r *Runner) CheckStable(ctx context.Context) error {
+	if err := r.checkStable(ctx); err != nil {
+		return err
+	}
+	return r.checkWrites(ctx)
+}
+
+// checkWrites fails when the whole trace leaves the database as starting the
+// service does. Every fault would then pass, most likely because the service
+// writes to some other database.
+func (r *Runner) checkWrites(ctx context.Context) error {
+	full, err := r.Baseline(ctx, replay.Full(r.Trace).Seqs)
+	if err != nil {
+		return err
+	}
+	idle, err := r.Baseline(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if len(oracle.Diff(idle, full)) > 0 {
+		return nil
+	}
+	return fmt.Errorf("the fault-free replay changed nothing in the database, so no fault can be judged. Check that the service connects to the address stutter gives it ({DATABASE_URL} or {DSN} in env or start), and that its tables are in \"schemas\" (%s) and not all under \"ignore\" or \"ignore_tables\"", strings.Join(r.Cfg.Oracle.Schemas, ", "))
+}
+
+func (r *Runner) checkStable(ctx context.Context) error {
 	if len(r.Cfg.Bands) > 0 {
 		return r.inferIDs(ctx)
 	}
@@ -158,6 +187,9 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 		if x.ModelMisses > 0 {
 			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
 		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
+		}
 	}
 	if d := oracle.Diff(a.Canon, b.Canon); len(d) > 0 {
 		return fmt.Errorf("fault-free replays disagree; unstable columns: %s",
@@ -171,6 +203,65 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
+}
+
+// checkStatuses fails a fault-free run that did not get the recorded response
+// statuses. A service that refuses the replay (an expired token, an unsigned
+// webhook) does nothing under any fault, which would read as a pass.
+func (r *Runner) checkStatuses(res replay.Result) error {
+	if r.AllowStatusChanges {
+		return nil
+	}
+	var lines []string
+	refused, delivery := false, false
+	for _, e := range r.Trace {
+		got, ok := res.Status[e.Seq]
+		if !ok || got == e.Status {
+			continue
+		}
+		refused = refused || got == 401 || got == 403
+		delivery = delivery || e.Kind == trace.Webhook
+		lines = append(lines, fmt.Sprintf("  #%d %s %s: recorded %d, got %d", e.Seq, e.Method, trace.RedactFields(e.Path), e.Status, got))
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if n := len(lines); n > 10 {
+		lines = append(lines[:10], fmt.Sprintf("  and %d more", n-10))
+	}
+	msg := "the fault-free replay did not get the recorded response statuses, so no fault can be judged:\n" + strings.Join(lines, "\n")
+	if refused {
+		msg += "\nThe service refused a credential. Set \"headers\" in stutter.json to one it accepts, such as {\"Authorization\": \"Bearer ${TEST_TOKEN}\"}, or create the recorded session or token with prepare.seed_file."
+	}
+	if delivery {
+		msg += "\nA webhook delivery ended differently. If the service verifies signatures, set webhooks.signing and webhooks.secret."
+	}
+	return errors.New(msg + "\nOtherwise give the service the env and seed data it had at record time, or record again. If the change is intended (a different build, through -env), pass -allow-status-changes.")
+}
+
+// Testable fails when no request in the trace may be sent twice, or when the
+// service refused every one that may: no schedule could find anything, and an
+// empty hunt is not a pass.
+func (r *Runner) Testable() error {
+	p := r.Cfg.Policy()
+	refused := 0
+	for _, e := range r.Trace {
+		if !p.Retryable(e) {
+			continue
+		}
+		if e.Status < 400 {
+			return nil
+		}
+		refused++
+	}
+	if refused > 0 {
+		return fmt.Errorf("nothing to test: the service answered all %d retryable requests in the trace with an error when it was recorded. Fix the workload (credentials, seed data) and record again", refused)
+	}
+	h := p.KeyHeader
+	if h == "" {
+		h = trace.DefaultKeyHeader
+	}
+	return fmt.Errorf("nothing to test: no request in the trace may be retried. API calls need the %s header (set idempotency_header if yours has another name, or retry_rules), and webhooks need a path under webhooks.prefix", h)
 }
 
 // Check runs one schedule once and compares it with its baseline.
@@ -426,6 +517,9 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 		}
 		if x.ModelMisses > 0 {
 			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
+		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
 		}
 	}
 	conn, err := pgx.Connect(ctx, r.Cfg.Env.DSN(r.Cfg.Template))

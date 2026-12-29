@@ -15,7 +15,7 @@ SOCK = f"{ROOT}/.pgsock"
 # The target is third-party code: it does not get the caller's credentials (see internal/target/env.go).
 SECRET = re.compile(
     r"(ANTHROPIC_|OPENAI_).*|.*_(KEY|KEY_ID|APIKEY|TOKEN|PAT|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIALS)"
-    r"|API_KEY|TOKEN|SECRET|PASSWORD|PGPASSWORD|SSH_AUTH_SOCK|KUBECONFIG|NETRC", re.I)
+    r"|API_KEY|TOKEN|SECRET|PASSWORD|PGPASSWORD|SSH_AUTH_SOCK|KUBECONFIG|NETRC|STUTTER_DATABASE_URL", re.I)
 ENV = {k: v for k, v in os.environ.items() if not SECRET.fullmatch(k)}
 
 
