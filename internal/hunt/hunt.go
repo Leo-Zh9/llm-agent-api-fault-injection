@@ -125,6 +125,9 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 	if hooks == 0 {
 		res.Preflight = "no webhook deliveries in the trace"
 	}
+	if err := r.Testable(); err != nil {
+		return nil, err
+	}
 	say("stability check")
 	if err := r.CheckStable(ctx); err != nil {
 		return nil, err

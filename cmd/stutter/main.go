@@ -168,6 +168,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	rc := cfg.Replay(env, tpl, extra)
 	rc.Barrier = !*noBarrier
 	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed, AllowStatusChanges: *allow}
+	must(r.Testable())
 	must(r.CheckStable(ctx))
 	sp := cfg.Space()
 	for _, rule := range cfg.RetryRules {

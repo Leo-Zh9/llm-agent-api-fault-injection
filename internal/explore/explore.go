@@ -214,6 +214,22 @@ func (r *Runner) checkStatuses(res replay.Result) error {
 	return errors.New(msg + "\nOtherwise give the service the env and seed data it had at record time, or record again. If the change is intended (a different build, through -env), pass -allow-status-changes.")
 }
 
+// Testable fails when no request in the trace may be sent twice: every
+// schedule list would be empty, and an empty hunt is not a pass.
+func (r *Runner) Testable() error {
+	p := r.Cfg.Policy()
+	for _, e := range r.Trace {
+		if p.Retryable(e) {
+			return nil
+		}
+	}
+	h := p.KeyHeader
+	if h == "" {
+		h = trace.DefaultKeyHeader
+	}
+	return fmt.Errorf("nothing to test: no request in the trace may be retried. API calls need the %s header (set idempotency_header if yours has another name, or retry_rules), and webhooks need a path under webhooks.prefix", h)
+}
+
 // Check runs one schedule once and compares it with its baseline.
 func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outcome {
 	base, err := r.Baseline(ctx, s.Seqs)

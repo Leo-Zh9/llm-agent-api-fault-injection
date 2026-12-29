@@ -76,6 +76,8 @@ Then explore it:
 
 Before any fault, the trace is replayed as recorded. If a response status differs from the recorded one, the command exits 2 and lists the differences, because a service that refuses the replay would pass every fault. To replay a trace on purpose against a different build, pass `-allow-status-changes`.
 
+`explore` and `hunt` also exit 2 when nothing in the trace may be retried, since they would have nothing to test.
+
 Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` stutter itself failed.
 
 ## Claude, recorded and replayed
