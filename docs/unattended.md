@@ -17,7 +17,9 @@
 
 A PR target is skipped, with the reason in the table, once the PR is closed or conflicts with its base.
 
-**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) merged into main, while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine. Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh).
+**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) merged into main, while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine, and medusajs/medusa (its latest release, installed from npm: admin payment capture and refund with the built-in system provider). Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh). Medusa's run also sends the same requests with plain HTTP, psql and kill ([targets/medusa/plain.mjs](../targets/medusa/plain.mjs)).
+
+A push to a branch named `hunt/<target>` runs that target only.
 
 stripe/sync-engine has been BROKEN since the first run (2026-12-29): its default branch no longer has the fastify webhook server the harness drives. It needs a new harness, or removing from the matrix. Formance Ledger is in `targets/` but not in the workflow.
 

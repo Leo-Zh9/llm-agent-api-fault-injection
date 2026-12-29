@@ -37,6 +37,8 @@ pnpm_() { npx -y "pnpm@$(pm_version 10)" "$@"; }
 SDK=""                          # node_modules/stripe that signs the workload
 API=basil                       # Stripe API version family of the workload
 CUSTOM_WORKLOAD=""
+finish_config() { :; } # targets whose config depends on what was built
+extra() { :; }         # anything a target runs besides stutter
 
 stage clone
 case $TARGET in
@@ -140,6 +142,53 @@ open-saas | open-saas-pr802)
   CANARY=('SELECT (count(*) > 0)::int FROM "User" WHERE credits > 3'
     'SELECT (count(*) > 0)::int FROM "User" WHERE "subscriptionStatus" IS NOT NULL')
   ;;
+medusa)
+  # Not built from source: a minimal app on the published packages of the
+  # release tag that SHA names.
+  DIR=medusa REPO=medusajs/medusa
+  APP=$ROOT/.targets/medusa
+  version=$(git ls-remote --tags "https://github.com/$REPO" 'v*' |
+    awk -v sha="$SHA" '$1 == sha { sub("^refs/tags/v", "", $2); sub("\\^\\{\\}$", "", $2); print $2; exit }')
+  [ -n "$version" ]
+  mkdir -p "$APP"
+  jq --arg v "$version" '.dependencies |= with_entries(.value = $v)' targets/medusa/package.json >"$APP/package.json"
+  cp targets/medusa/medusa-config.js targets/medusa/seed.js "$APP/"
+  stage build
+  (cd "$APP" && npm install --no-audit --no-fund)
+  cp "$APP/package-lock.json" "$OUT/package-lock.json"
+  # Migrate and seed one database, then use its dump as the schema, so that
+  # recording and every replay start from the same ids.
+  stage seed
+  GO=/bin/true ./scripts/bootstrap.sh
+  PGBIN=$(cat .pgbin)
+  PG=(-h "$ROOT/.pgsock" -p "$(cat .pgport)" -U postgres)
+  "$PGBIN/createdb" "${PG[@]}" medusa_seed
+  (
+    cd "$APP"
+    while IFS= read -r kv; do export "${kv?}"; done < <(jq -r '.env[]' "$ROOT/targets/medusa/stutter.json" | grep -v '{')
+    export DATABASE_URL="postgres://postgres@127.0.0.1:$(cat "$ROOT/.pgport")/medusa_seed?sslmode=disable"
+    node node_modules/@medusajs/cli/cli.js db:migrate
+    SEED_OUT="$APP/seed.json" node node_modules/@medusajs/cli/cli.js exec ./seed.js
+  )
+  "$PGBIN/pg_dump" "${PG[@]}" --inserts --no-owner --no-privileges medusa_seed >targets/medusa/schema.sql
+  CFG=stutter.json HOOK=""
+  CUSTOM_WORKLOAD='node targets/medusa/workload.mjs .targets/medusa/seed.json "$1"'
+  CANARY=("SELECT (count(*) > 0)::int FROM capture" "SELECT (count(*) > 0)::int FROM refund")
+  # Medusa mints ids in application code, so the catalog does not show them.
+  finish_config() {
+    local ids
+    ids=$("$PGBIN/psql" "${PG[@]}" -d medusa_seed -Atc "SELECT table_name || '.id' FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'id' AND data_type IN ('text', 'character varying') ORDER BY 1" | jq -R . | jq -s .)
+    jq --arg token "$(jq -r .token "$APP/seed.json")" --argjson ids "$ids" \
+      '.headers = {Authorization: "Bearer \($token)"} | .generated = $ids' "$1" >"$1.tmp"
+    mv "$1.tmp" "$1"
+  }
+  extra() {
+    stage plain
+    timeout 40m node targets/medusa/plain.mjs "$1" targets/medusa/schema.sql "$APP/seed.json" "$APP" \
+      "$PGBIN" "$ROOT/.pgsock" "$(cat .pgport)" >"$OUT/plain.md" || echo "plain requests: exit $?"
+  }
+  ;;
 *)
   echo "unknown target $TARGET"
   exit 1
@@ -151,6 +200,7 @@ GO=/bin/true ./scripts/bootstrap.sh
 
 C=targets/$DIR/ci.json
 jq --arg name "$REPO @ ${SHA:0:12}" '.name = $name | .start_timeout = "90s"' "targets/$DIR/$CFG" >"$C"
+finish_config "$C"
 cp "$C" "$OUT/stutter.json"
 
 stage record # fails if the app does not boot or rejects any delivery
@@ -167,6 +217,8 @@ stage canary
 printf '%s\n' "${CANARY[@]}" | jq -R . | jq -s 'to_entries | map({name: "effect-\(.key)", kind: "state", sql: .value, want: 1})' >.targets/canary.json
 jq --slurpfile state .targets/canary.json '.checks = {state: $state[0]}' "$C" >"targets/$DIR/ci-canary.json"
 ./bin/stutter check -config "targets/$DIR/ci-canary.json" -fault ''
+
+extra "$C"
 
 stage hunt
 set +e

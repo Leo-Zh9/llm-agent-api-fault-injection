@@ -1,0 +1,133 @@
+{
+  "name": "medusajs/medusa",
+  "dir": "../../.targets/medusa",
+  "start": [
+    "node",
+    "node_modules/@medusajs/cli/cli.js",
+    "start",
+    "-H",
+    "127.0.0.1",
+    "-p",
+    "{PORT}"
+  ],
+  "env": [
+    "DATABASE_URL={DATABASE_URL}",
+    "PORT={PORT}",
+    "NODE_ENV=production",
+    "JWT_SECRET=stutter_local_jwt_secret_0123456789",
+    "COOKIE_SECRET=stutter_local_cookie_secret_0123456789",
+    "MEDUSA_DISABLE_TELEMETRY=true"
+  ],
+  "health": "/health",
+  "start_timeout": "90s",
+  "prepare": {
+    "schema_file": "schema.sql"
+  },
+  "schemas": [
+    "public"
+  ],
+  "ignore_tables": [
+    "workflow_execution"
+  ],
+  "checks": {
+    "state": [
+      {
+        "name": "order 100: captured rows",
+        "kind": "action",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM capture WHERE deleted_at IS NULL AND payment_id = (SELECT id FROM payment WHERE amount = 100)",
+        "want": 100
+      },
+      {
+        "name": "order 100: completed refunds",
+        "kind": "action",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM refund WHERE deleted_at IS NULL AND status = 'succeeded' AND payment_id = (SELECT id FROM payment WHERE amount = 100)",
+        "want": 90
+      },
+      {
+        "name": "order 100: capture transactions",
+        "kind": "record",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_transaction WHERE deleted_at IS NULL AND reference = 'capture' AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 100)",
+        "want": 100
+      },
+      {
+        "name": "order 100: refund transactions",
+        "kind": "record",
+        "sql": "SELECT coalesce(-sum(amount),0)::bigint FROM order_transaction WHERE deleted_at IS NULL AND reference = 'refund' AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 100)",
+        "want": 90
+      },
+      {
+        "name": "order 100: credit lines",
+        "kind": "record",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_credit_line WHERE deleted_at IS NULL AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 100)",
+        "want": 90
+      },
+      {
+        "name": "order 100: collection captured",
+        "kind": "state",
+        "sql": "SELECT coalesce(captured_amount,0)::bigint FROM payment_collection WHERE amount = 100",
+        "want": 100
+      },
+      {
+        "name": "order 100: collection refunded",
+        "kind": "state",
+        "sql": "SELECT coalesce(refunded_amount,0)::bigint FROM payment_collection WHERE amount = 100",
+        "want": 90
+      },
+      {
+        "name": "order 200: captured rows",
+        "kind": "action",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM capture WHERE deleted_at IS NULL AND payment_id = (SELECT id FROM payment WHERE amount = 200)",
+        "want": 200
+      },
+      {
+        "name": "order 200: completed refunds",
+        "kind": "action",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM refund WHERE deleted_at IS NULL AND status = 'succeeded' AND payment_id = (SELECT id FROM payment WHERE amount = 200)",
+        "want": 150
+      },
+      {
+        "name": "order 200: capture transactions",
+        "kind": "record",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_transaction WHERE deleted_at IS NULL AND reference = 'capture' AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 200)",
+        "want": 200
+      },
+      {
+        "name": "order 200: refund transactions",
+        "kind": "record",
+        "sql": "SELECT coalesce(-sum(amount),0)::bigint FROM order_transaction WHERE deleted_at IS NULL AND reference = 'refund' AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 200)",
+        "want": 150
+      },
+      {
+        "name": "order 200: credit lines",
+        "kind": "record",
+        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_credit_line WHERE deleted_at IS NULL AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 200)",
+        "want": 150
+      },
+      {
+        "name": "order 200: collection captured",
+        "kind": "state",
+        "sql": "SELECT coalesce(captured_amount,0)::bigint FROM payment_collection WHERE amount = 200",
+        "want": 200
+      },
+      {
+        "name": "order 200: collection refunded",
+        "kind": "state",
+        "sql": "SELECT coalesce(refunded_amount,0)::bigint FROM payment_collection WHERE amount = 200",
+        "want": 150
+      },
+      {
+        "name": "refunds not completed",
+        "kind": "state",
+        "sql": "SELECT count(*) FROM refund WHERE deleted_at IS NULL AND status <> 'succeeded'",
+        "want": 0
+      },
+      {
+        "name": "fully captured payments not marked captured",
+        "kind": "state",
+        "sql": "SELECT count(*) FROM payment p WHERE p.captured_at IS NULL AND (SELECT coalesce(sum(c.amount),0) FROM capture c WHERE c.payment_id = p.id AND c.deleted_at IS NULL) >= p.amount",
+        "want": 0
+      }
+    ]
+  },
+  "trace": "trace.jsonl"
+}

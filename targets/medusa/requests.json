@@ -1,0 +1,8 @@
+[
+  { "payment": "a", "action": "capture" },
+  { "payment": "a", "action": "refund", "amount": 30 },
+  { "payment": "a", "action": "refund", "amount": 60 },
+  { "payment": "b", "action": "capture", "amount": 150 },
+  { "payment": "b", "action": "capture", "amount": 50 },
+  { "payment": "b", "action": "refund", "amount": 150 }
+]
