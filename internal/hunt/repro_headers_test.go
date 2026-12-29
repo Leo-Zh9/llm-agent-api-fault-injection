@@ -31,7 +31,7 @@ func TestReproSendsReplayedHeaders(t *testing.T) {
 		{Seq: 1, Kind: trace.API, Method: "POST", Path: "/plain", Headers: map[string]string{"Idempotency-Key": "k-2"}},
 	}
 	out := filepath.Join(dir, "finding-1")
-	if err := WriteRepro(out, cfg, tr, replay.Schedule{Seqs: []int{0, 1}, Faults: []replay.Fault{{Type: replay.Lost, Seq: 0}}}); err != nil {
+	if err := WriteRepro(out, cfg, tr, replay.Schedule{Seqs: []int{0, 1}, Faults: []replay.Fault{{Type: replay.Lost, Seq: 0}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	type got struct {
