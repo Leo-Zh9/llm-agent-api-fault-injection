@@ -14,7 +14,7 @@ go install github.com/Leo-Zh9/stutter/cmd/stutter@latest
 export STUTTER_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/postgres'
 ```
 
-The URL names a PostgreSQL 15 or newer server without TLS, with a role that may create and drop databases (and whatever your migrations need). A container works, extensions included: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16 -c max_connections=300`. Use a server you can throw away: stutter creates `tpl_*` and `r<pid>_*` databases, leaves the templates behind, and your service connects with the same role. stutter does not pass the variable itself to your service; the placeholders below carry the address and password.
+The URL names a PostgreSQL 15 or newer server without TLS, with a role that may create and drop databases (and whatever your migrations need). A container works, extensions included: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16 -c max_connections=300`. Use a server you can throw away: stutter creates `tpl_*` and `r<pid>_<random>_*` databases, drops only those, leaves the templates behind (and the `r*` ones of a run you kill), and your service connects with the same role. stutter does not pass the variable itself to your service; the placeholders below carry the address and password.
 
 Without the variable, stutter looks for the cluster `make pg` starts, in the current directory, so that works only from a stutter checkout. To use that cluster from your own project, export the value `make pg` prints.
 
@@ -76,9 +76,11 @@ Record a trace by pointing your workload, test suite or a script at the proxy:
 
 The trace keeps every request header your workload sends, `Authorization` and `Cookie` included (transport headers and `Stripe-Signature` are left out). Record with test credentials only. stutter writes the trace owner-only (0600), but git does not keep that mode: read the file before you commit it. To keep a token out of the trace, name its header in `headers`.
 
-A body that is not JSON, such as a form post, is replayed byte for byte, and ids inside it are not rewritten.
+A body that is not JSON, such as a form post, is replayed byte for byte, and ids inside it are not rewritten. In a JSON body, ids are rewritten; a body without any is sent as the trace holds it. Ids are also rewritten in path segments and query parameters.
 
 A token or session id that your service returns in a response body replaces the recorded one in later headers. A session that arrives only in `Set-Cookie` does not: seed a test session with `seed_file` and send that.
+
+stutter reports a redirect as the service's answer and does not follow it; the trace already holds the request that did.
 
 Then explore it:
 
@@ -88,13 +90,19 @@ Then explore it:
 
 Before any fault, the trace is replayed as recorded. If a response status differs from the recorded one, the command exits 2 and lists the differences, because a service that refuses the replay would pass every fault. To replay a trace on purpose against a different build, pass `-allow-status-changes`.
 
-`explore` and `hunt` also exit 2 when nothing in the trace may be retried, since they would have nothing to test.
+A clean result has to be earned, so these also exit 2:
+
+- nothing in the trace may be retried, or the service answered every retryable request with an error when it was recorded;
+- the fault-free replay changes nothing in the database, which usually means that the service writes to another one;
+- no fault fired.
 
 A hunt into a directory that already has findings first removes the files stutter wrote into its `finding-N/` folders, and nothing else.
 
-Each `finding-N/` holds `repro.sh` with one body and one header file per request. They carry the recorded credentials and are readable by their owner only. The GitHub Action uploads them with the report unless `upload` is `false`. `repro.sh` needs only `sh` and `curl`, plus `openssl` for signed webhooks. When a request sends an id or token that an earlier response made up, the script reads the live value from that response, as `stutter check` does. It reads JSON object fields only, and names in a comment any value it has to send as recorded. A fault that needs two requests to overlap is a race under curl, so the script sends 31 duplicates at once and the report counts how often that reproduces it.
+Each `finding-N/` holds `repro.sh` with one body and one header file per request, readable by their owner only. Headers that may be credentials (all but a short list such as `Content-Type`), recorded tokens, credential-named URL parameters and the webhook secret are in files ending in `.credentials`. Leave those out when you share a finding; the script then says which are missing. Bodies are kept as recorded, so read them first. Reports and logs blank recorded credentials and the values of fields named like one (`password`, `token`).
 
-Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` stutter itself failed.
+`repro.sh` needs only `sh` and `curl`, plus `openssl` for signed webhooks. When a request sends an id or token that an earlier response made up, the script reads the live value from that response, as `stutter check` does. It reads JSON object fields only, and names in a comment any value it has to send as recorded. A fault that needs two requests to overlap is a race under curl, so where stutter sent one duplicate the script sends 31 at once. A hunt runs each script 10 times, and both the report and the script say how often the two orders ended in different states. Crash findings need stutter's wire proxy, and their scripts say so.
+
+Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` no verdict: stutter failed, or had nothing to judge.
 
 ## Claude, recorded and replayed
 
