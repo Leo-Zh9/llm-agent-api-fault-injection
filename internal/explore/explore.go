@@ -144,6 +144,31 @@ func (r *Runner) Baseline(ctx context.Context, seqs []int) (*oracle.Canon, error
 // mean the target has nondeterminism the catalog rule cannot see; the
 // offending columns are named so they can be marked in Options.Ignore.
 func (r *Runner) CheckStable(ctx context.Context) error {
+	if err := r.checkStable(ctx); err != nil {
+		return err
+	}
+	return r.checkWrites(ctx)
+}
+
+// checkWrites fails when the whole trace leaves the database as starting the
+// service does. Every fault would then pass, most likely because the service
+// writes to some other database.
+func (r *Runner) checkWrites(ctx context.Context) error {
+	full, err := r.Baseline(ctx, replay.Full(r.Trace).Seqs)
+	if err != nil {
+		return err
+	}
+	idle, err := r.Baseline(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if len(oracle.Diff(idle, full)) > 0 {
+		return nil
+	}
+	return fmt.Errorf("the fault-free replay changed nothing in the database, so no fault can be judged. Check that the service connects to the address stutter gives it ({DATABASE_URL} or {DSN} in env or start), and that its tables are in \"schemas\" (%s) and not all under \"ignore\" or \"ignore_tables\"", strings.Join(r.Cfg.Oracle.Schemas, ", "))
+}
+
+func (r *Runner) checkStable(ctx context.Context) error {
 	if len(r.Cfg.Bands) > 0 {
 		return r.inferIDs(ctx)
 	}
@@ -196,7 +221,7 @@ func (r *Runner) checkStatuses(res replay.Result) error {
 		}
 		refused = refused || got == 401 || got == 403
 		delivery = delivery || e.Kind == trace.Webhook
-		lines = append(lines, fmt.Sprintf("  #%d %s %s: recorded %d, got %d", e.Seq, e.Method, e.Path, e.Status, got))
+		lines = append(lines, fmt.Sprintf("  #%d %s %s: recorded %d, got %d", e.Seq, e.Method, trace.RedactFields(e.Path), e.Status, got))
 	}
 	if len(lines) == 0 {
 		return nil
@@ -214,14 +239,23 @@ func (r *Runner) checkStatuses(res replay.Result) error {
 	return errors.New(msg + "\nOtherwise give the service the env and seed data it had at record time, or record again. If the change is intended (a different build, through -env), pass -allow-status-changes.")
 }
 
-// Testable fails when no request in the trace may be sent twice: every
-// schedule list would be empty, and an empty hunt is not a pass.
+// Testable fails when no request in the trace may be sent twice, or when the
+// service refused every one that may: no schedule could find anything, and an
+// empty hunt is not a pass.
 func (r *Runner) Testable() error {
 	p := r.Cfg.Policy()
+	refused := 0
 	for _, e := range r.Trace {
-		if p.Retryable(e) {
+		if !p.Retryable(e) {
+			continue
+		}
+		if e.Status < 400 {
 			return nil
 		}
+		refused++
+	}
+	if refused > 0 {
+		return fmt.Errorf("nothing to test: the service answered all %d retryable requests in the trace with an error when it was recorded. Fix the workload (credentials, seed data) and record again", refused)
 	}
 	h := p.KeyHeader
 	if h == "" {

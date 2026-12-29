@@ -37,3 +37,19 @@ func TestStatusMismatchStops(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A recording the service refused replays with the same refusals and changes
+// nothing under any fault.
+func TestRefusedRecordingIsNotTestable(t *testing.T) {
+	r := &Runner{Trace: []trace.Entry{
+		{Seq: 0, Kind: trace.API, Method: "GET", Path: "/health", Status: 200},
+		{Seq: 1, Kind: trace.Webhook, Method: "POST", Path: "/hooks", Status: 401},
+	}}
+	if err := r.Testable(); err == nil || !strings.Contains(err.Error(), "record again") {
+		t.Fatalf("got %v", err)
+	}
+	r.Trace = append(r.Trace, trace.Entry{Seq: 2, Kind: trace.Webhook, Method: "POST", Path: "/hooks", Status: 200})
+	if err := r.Testable(); err != nil {
+		t.Fatal(err)
+	}
+}
