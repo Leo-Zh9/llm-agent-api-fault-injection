@@ -484,8 +484,11 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		case conc[q]:
 			r, fired, err = c.concurrent(ctx, e)
 		case lost[q]:
-			c.once(ctx, e) // completes on the server; the sender never sees it
-			fired = true
+			// It completes on the server and the sender never sees it. An
+			// attempt that got no answer, such as one that timed out, may
+			// still be running: that is another fault.
+			_, lostErr := c.once(ctx, e)
+			fired = lostErr == nil
 			r, err = c.send(ctx, e, 2)
 		default:
 			r, err = c.send(ctx, e, 1)
