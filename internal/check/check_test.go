@@ -113,3 +113,31 @@ func TestDeviationsIgnoreListOrder(t *testing.T) {
 		t.Errorf("reordered items: %v", d)
 	}
 }
+
+// A decided_by naming nothing declared would never blame the model.
+func TestValidateDecidedBy(t *testing.T) {
+	for by, ok := range map[string]bool{
+		"refund": true, "refund.amount": true, "refund.amount_cents": false, "refunds": false, "look": false,
+	} {
+		s := refundSpec()
+		for i := range s.State {
+			s.State[i].Kind, s.State[i].SQL = Action, "SELECT 1"
+		}
+		s.State[0].DecidedBy = []string{by}
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("decided_by %q: %v", by, err)
+		}
+	}
+}
+
+func TestCallString(t *testing.T) {
+	for want, c := range map[string]Call{
+		"look{}":                {Name: "look"},
+		`note{"text":"null"}`:   {Name: "note", Args: map[string]any{"text": "null"}},
+		`refund{"reason":null}`: {Name: "refund", Args: map[string]any{"reason": nil}},
+	} {
+		if got := c.String(); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+}

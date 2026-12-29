@@ -93,7 +93,7 @@ Each query returns one integer. They run on the database after the fault-free ru
 | lost approval or receipt | a `record` count is below `want` |
 | wrong state | a `state` value differs, or something with `want` 0 happened |
 
-`calls` lists the tool calls a correct model makes; only the arguments named are compared, lists in any order, and `read_tools` are ignored. Each assertion's `decided_by` names the tools or arguments (`issue_refund.amount_cents`) that can make it fail; `[]` means none can.
+`calls` lists the tool calls a correct model makes; only the arguments named are compared, lists in any order, and `read_tools` are ignored. Each assertion's `decided_by` names the declared tools or arguments (`issue_refund.amount_cents`) that can make it fail; `[]` means none can.
 
 - A violation is a **model failure** only if a call differs from that list in something that decides the assertion.
 - Otherwise one in the fault-free run is an **application failure**, and one that only a faulted run has is the **fault's**.

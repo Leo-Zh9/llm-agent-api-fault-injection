@@ -117,8 +117,23 @@ func (s *Spec) Validate() error {
 		if a.Kind != Action && a.Kind != Record && a.Kind != State {
 			return fmt.Errorf("assertion %q: kind must be %s, %s or %s", a.Name, Action, Record, State)
 		}
+		for _, by := range a.DecidedBy {
+			if !s.declares(by) {
+				return fmt.Errorf("assertion %q: decided_by %q is not a tool or argument of calls", a.Name, by)
+			}
+		}
 	}
 	return nil
+}
+
+// declares reports whether by, "tool" or "tool.argument", is in the declared
+// calls. Nothing else is ever compared, so nothing else can take the blame.
+func (s *Spec) declares(by string) bool {
+	tool, arg, hasArg := strings.Cut(by, ".")
+	return slices.ContainsFunc(s.Calls, func(c Call) bool {
+		_, ok := c.Args[arg]
+		return c.Name == tool && (ok || !hasArg)
+	})
 }
 
 func classify(a Assertion, got int64) string {
@@ -241,8 +256,11 @@ func (s *Spec) Deviations(made []Call) []string {
 }
 
 func (c Call) String() string {
+	if c.Args == nil {
+		return c.Name + "{}"
+	}
 	b, _ := json.Marshal(c.Args)
-	return c.Name + strings.ReplaceAll(string(b), "null", "{}")
+	return c.Name + string(b)
 }
 
 // covers: got has every argument want names, with the same value.
