@@ -60,6 +60,11 @@ if ! "$PGBIN/pg_ctl" -D .pgdata status >/dev/null 2>&1; then
 fi
 if [ "$SOCK" = 127.0.0.1 ]; then
   echo "postgres ready on 127.0.0.1:$PGPORT"
+  URL="postgres://postgres@127.0.0.1:$PGPORT/postgres"
 else
   echo "postgres ready on $SOCK and 127.0.0.1:$PGPORT"
+  DIR="${SOCK//%/%25}"
+  URL="postgres://postgres@/postgres?host=${DIR// /%20}&port=$PGPORT"
 fi
+echo "to run stutter from another directory:"
+echo "  export STUTTER_DATABASE_URL='$URL'"

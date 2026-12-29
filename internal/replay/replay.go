@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -293,20 +294,20 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	dbFor := target.DB{DSN: cfg.Env.DSN(db), URL: cfg.Env.URL(db), SocketURL: cfg.Env.SocketURL(db)}
 	var px *pgproxy.Proxy
 	if crash != nil || holds || cfg.ObserveCommits {
-		px, err = pgproxy.New(cfg.Env.SocketDir, cfg.Env.Port, true)
+		px, err = pgproxy.New(cfg.Env.Host, cfg.Env.Port, true)
 		if err != nil {
 			return Result{Err: err}
 		}
 		defer px.Close()
-		dbFor = target.DB{
-			DSN:       fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=disable", px.Dir, px.Port, cfg.Env.User, db),
-			URL:       fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", cfg.Env.User, px.TCPAddr, db),
-			SocketURL: fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", cfg.Env.User, db, px.Dir, px.Port),
+		tcp := cfg.Env.Server
+		if tcp.Host, tcp.Port, err = net.SplitHostPort(px.TCPAddr); err != nil {
+			return Result{Err: err}
 		}
-		if px.Dir == "" {
-			// No unix socket: all target connection strings use the proxy's TCP listener.
-			dbFor.DSN, dbFor.SocketURL = dbFor.URL, dbFor.URL
+		sock := tcp // no unix socket: every connection string uses the proxy's TCP listener
+		if px.Dir != "" {
+			sock.Host, sock.Port = px.Dir, px.Port
 		}
+		dbFor = target.DB{DSN: sock.DSN(db), URL: tcp.URL(db), SocketURL: sock.SocketURL(db)}
 	}
 	var made []check.Call
 	var prompts []string

@@ -7,6 +7,17 @@ stutter needs four things from a service:
 - it answers a health path with a status below 500;
 - it keeps its state in PostgreSQL.
 
+## Install and point it at PostgreSQL
+
+```bash
+go install github.com/Leo-Zh9/stutter/cmd/stutter@latest
+export STUTTER_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/postgres'
+```
+
+The URL names a PostgreSQL 15 or newer server without TLS, with a role that may create and drop databases (and whatever your migrations need). A container works, extensions included: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16 -c max_connections=300`. Use a server you can throw away: stutter creates `tpl_*` and `r<pid>_*` databases, leaves the templates behind, and your service connects with the same role. stutter does not pass the variable itself to your service; the placeholders below carry the address and password.
+
+Without the variable, stutter uses the cluster that `make pg` starts in a stutter checkout. `make pg` prints the value to export so it works from any directory.
+
 Describe the service in a `stutter.json`.
 
 ```json
@@ -45,9 +56,9 @@ Placeholders, usable in `start`, `env` and `prepare.migrate_*`:
 
 | Placeholder | Value |
 |---|---|
-| `{DSN}` | libpq keyword string over the project-local unix socket |
-| `{DATABASE_URL}` | `postgres://postgres@127.0.0.1:54329/<db>?sslmode=disable` |
-| `{DATABASE_URL_SOCKET}` | the same over the unix socket; prefer it for services with large pools, since TCP connections closed by killed processes pile up in TIME_WAIT and can exhaust ephemeral ports |
+| `{DSN}` | libpq keyword string |
+| `{DATABASE_URL}` | `postgres://user:password@host:port/<db>?sslmode=disable` over TCP (`postgres://postgres@127.0.0.1:54329/...` for the `make pg` cluster) |
+| `{DATABASE_URL_SOCKET}` | the same over the unix socket, when the server is reached by one; prefer it for services with large pools, since TCP connections closed by killed processes pile up in TIME_WAIT and can exhaust ephemeral ports |
 | `{DATABASE_SOCKET_NOSCHEME}` | `{DATABASE_URL_SOCKET}` without `postgres://`, for drivers that need their own scheme, such as SQLAlchemy's `postgresql+psycopg://{DATABASE_SOCKET_NOSCHEME}` |
 | `{ADDR}` | `127.0.0.1:<port>` the service must listen on |
 | `{HOST}`, `{PORT}` | the two halves of `{ADDR}` |
