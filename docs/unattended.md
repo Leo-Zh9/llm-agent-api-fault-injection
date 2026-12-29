@@ -16,6 +16,8 @@
 
 **Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) merged into main, while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine. Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh).
 
+stripe/sync-engine has been BROKEN since the first run (2026-12-29): its default branch no longer has the fastify webhook server the harness drives. It needs a new harness, or removing from the matrix. Formance Ledger is in `targets/` but not in the workflow.
+
 open-saas reads subscriptions back from Stripe while handling a webhook. The harness points the Stripe client at [a local stand-in](../targets/open-saas/fake-stripe.mjs) that answers with the final state of every subscription, so it says nothing about races between two of those reads.
 
 ## Reading results
