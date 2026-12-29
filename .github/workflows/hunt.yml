@@ -37,7 +37,6 @@ jobs:
           - { target: boxyhq, repo: boxyhq/saas-starter-kit, node: "24" }
           - { target: talivia, repo: talivia-group/talivia, node: "24" }
           - { target: paykit, repo: getpaykit/paykit, node: "24" }
-          - { target: sync-engine, repo: stripe/sync-engine, node: "24" }
           - { target: medusa, repo: medusajs/medusa, node: "24", ref: latest-release }
     env:
       TARGET: ${{ matrix.target }}
