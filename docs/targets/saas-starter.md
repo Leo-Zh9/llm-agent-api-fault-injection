@@ -4,7 +4,6 @@ Out-of-order Stripe webhooks bring back canceled teams or cancel paying ones.
 
 **Status (2026-12-29):** not reported. Another contributor's open [PR #300](https://github.com/nextjs/saas-starter/pull/300) covers all three effects. Not fixed.
 
-
 | | |
 |---|---|
 | Repo | [nextjs/saas-starter](https://github.com/nextjs/saas-starter), 16,252 stars, 2,747 forks (read 2026-11-14) |

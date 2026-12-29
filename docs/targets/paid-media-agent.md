@@ -4,7 +4,6 @@ Blind test: stutter found 2 root causes. After a crash, a retried approval retur
 
 **Status (2026-12-29):** not reported. Tested at the pinned commit only.
 
-
 | | |
 |---|---|
 | Repo | [langchain-ai/paid-media-agent](https://github.com/langchain-ai/paid-media-agent) |

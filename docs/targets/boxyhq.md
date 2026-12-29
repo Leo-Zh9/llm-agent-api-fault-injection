@@ -4,7 +4,6 @@ Out-of-order Stripe webhooks bring back deleted subscriptions, and the billing p
 
 **Status (2026-12-29):** reported as [#2590](https://github.com/boxyhq/saas-starter-kit/issues/2590). One comment from another user. Not fixed.
 
-
 | | |
 |---|---|
 | Repo | [boxyhq/saas-starter-kit](https://github.com/boxyhq/saas-starter-kit), 4,977 stars, 1,241 forks (read 2026-11-14) |

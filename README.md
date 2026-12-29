@@ -2,7 +2,7 @@
 
 stutter finds retry bugs in HTTP services that use PostgreSQL: double charges, webhooks applied twice or out of order, and work lost when a process dies halfway. It records real requests, sends them again with faults, and reports every fault that leaves the database different from a run without faults. You write no assertions.
 
-It also tests LLM agent apps, for example for a refund issued twice because an approval was double-clicked ([agent mode](docs/agents.md)).
+It also tests LLM agent apps, where a double-clicked approval can issue a refund twice ([agent mode](docs/agents.md)).
 
 ## What it has found
 
