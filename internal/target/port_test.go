@@ -7,13 +7,13 @@ func TestReservedPortIsNotHandedOutAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := lockPort(port); ok {
+	if _, err := lockPort(port); err == nil {
 		t.Fatalf("port %s was claimed twice", port)
 	}
 	lock.Close()
-	again, ok := lockPort(port)
-	if !ok {
-		t.Fatalf("port %s stayed claimed after release", port)
+	again, err := lockPort(port)
+	if err != nil {
+		t.Fatalf("port %s stayed claimed after release: %v", port, err)
 	}
 	again.Close()
 }
