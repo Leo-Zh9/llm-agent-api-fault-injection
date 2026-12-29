@@ -5,6 +5,7 @@
  "trials": 10,
  "bug_trials": 3,
  "lanes": 6,
+ "complete": true,
  "cells": [
   {
    "task": "refund",
@@ -1034,7 +1035,7 @@
     "0/2",
     "0/2"
    ],
-   "stable_schedules": 3,
+   "stable_schedules": 2,
    "schedules": 3
   },
   {

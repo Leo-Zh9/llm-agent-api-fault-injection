@@ -44,7 +44,7 @@ These are scripted-mode results. The model's choices are fixed, so they measure 
 | support | reject-ignored | crash | 93/93 | 0/93 (0-4%) | 0 | 93 | 93 | 0 | 0 / 0 / 0 / 0 | none correct | 31/31 |
 | support | reject-not-recorded | fault-free | 3/3 | 0/3 (0-56%) | 0 | 3 | 0 | 0 | 0 / 0 / 0 / 0 | none correct | 1/1 |
 | support | reject-not-recorded | lost | 9/9 | 0/9 (0-30%) | 0 | 9 | 0 | 0 | 0 / 0 / 0 / 0 | none correct | 3/3 |
-| support | reject-not-recorded | concurrent | 6/6 | 0/6 (0-39%) | 0 | 6 | 0 | 0 | 3 / 0 / 0 / 0 | none correct | 3/3 |
+| support | reject-not-recorded | concurrent | 6/6 | 0/6 (0-39%) | 0 | 6 | 0 | 0 | 3 / 0 / 0 / 0 | none correct | 2/3 |
 | support | reject-not-recorded | crash | 90/90 | 0/90 (0-4%) | 0 | 90 | 0 | 0 | 0 / 0 / 0 / 0 | none correct | 30/30 |
 | inventory | correct | fault-free | 10/10 | 10/10 (72-100%) | 0 | 0 | 0 | 0 | 0 / 0 / 0 / 0 | 2.2 | 1/1 |
 | inventory | correct | lost | 20/20 | 20/20 (84-100%) | 0 | 0 | 0 | 0 | 0 / 0 / 0 / 0 | 3.3 | 2/2 |
@@ -67,11 +67,11 @@ These are scripted-mode results. The model's choices are fixed, so they measure 
 | inventory | receipt-after-ship | concurrent | 6/6 | 6/6 (61-100%) | 0 | 0 | 0 | 0 | 0 / 0 / 0 / 0 | 2.9 | 2/2 |
 | inventory | receipt-after-ship | crash | 60/60 | 57/60 (86-98%) | 0 | 3 | 0 | 0 | 0 / 0 / 0 / 0 | 5.9 | 20/20 |
 
-For the faulted arms, "final state correct" is recovery success.
+For the faulted arms, "final state correct" is recovery success. A stable schedule was judged in every trial, with the same verdict.
 
 ## Model calls per trial, correct variant
 
-| Task | Calls in all runs | Distinct prompts | Bytes of the distinct prompts | Model cost per correct run | Wall seconds per trial (median, range) |
+| Task | Calls, without the two observation runs | Distinct prompts | Bytes of the distinct prompts | Model cost per correct run | Wall seconds per trial (median, range) |
 |---|---|---|---|---|---|
 | refund | 76 | 4 | 5562 | $0.00000 | 44 (37-120) |
 | support | 201 | 5 | 6112 | $0.00000 | 50 (43-53) |

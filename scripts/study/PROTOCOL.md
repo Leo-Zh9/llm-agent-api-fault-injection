@@ -100,7 +100,7 @@ All are under the 20 USD limit. The token counts are not measured.
 
 - After a one-trial smoke run of the inventory task: seeded bugs get 3 trials instead of 10 in scripted mode. Ten would have taken over an hour, and the bugs are deterministic controls whose 10-of-10 detection is tested separately in `internal/explore/env_test.go`. A "Wrong state" count was added next to the duplicate and missing counts.
 
-### Amendment, 2026-12-28, after review
+### Amendment, 2026-12-28
 
 All before any live call. The sections above are unchanged except for one corrected figure.
 
@@ -112,3 +112,18 @@ All before any live call. The sections above are unchanged except for one correc
 - Inventory also checks that each ordered item and quantity is on a shipment line.
 - `-mode` is no longer overridden by `STUTTER_MODEL_MODE`.
 - The scripted results were regenerated at this change. Every verdict count is unchanged; request sizes, timings and call counts moved slightly (support now 198 to 202 calls per trial), which does not change the estimate.
+
+### Amendment, 2026-12-29
+
+Made after one live smoke trial per task (13 paid calls, every run judged correct) and before the live study. The smoke trials' cassettes and results are not used in the study.
+
+- Checks added: nothing may be written for another order (all three tasks), a refund request may not state another amount (support), and no receipt may be queued after a rejection (support). A model that also refunded or shipped a second order would have passed before.
+- Inventory: the receipt and approval checks now name order 1001. Every inventory check except the last two can be broken by any wrong `ship_order` argument, because an unknown order or item rolls the whole shipment back, so such a failure is now the model's and not the application's.
+- Reproducibility: a schedule counts as stable only if every trial judged it. One that never fired used to count. In the scripted results this changes one figure, support `reject-not-recorded` under `concurrent`, from 3/3 to 2/3; it was corrected by hand, because exactly one of those three schedules did not fire in any trial.
+- A failed observation is counted as an error in each faulted arm, not only under `lost`.
+- `lost` fires only if the first attempt was answered. An attempt that timed out used to count as a lost response.
+- A request may take a minute in scripted and replay mode, instead of 10 seconds, so that a busy machine does not look like a failure of the app. Record mode already allowed five.
+- Results are written after every trial, with one line per run in `runs.jsonl` (verdict, violations, model deviations, error). If a recording is interrupted, by a crash of the harness and not because of an outcome, it is started again from the first trial with the same cassettes: each trial keeps its model sample, no reply is paid for twice, and the new verdicts replace the old ones.
+- The report lists the faults a trial had no runs for, and says that model calls leave out the two observation runs. The calls per trial in the estimate leave them out too; the paid calls are not affected, because those runs repeat recorded prompts.
+- Service ports are reserved outside the range the system assigns by itself. Before, another run's model server could take a service's port, and a correct app then looked as if it had done nothing.
+- The scripted results were not regenerated for these changes.
