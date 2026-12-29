@@ -16,7 +16,7 @@ export STUTTER_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/postgre
 
 The URL names a PostgreSQL 15 or newer server without TLS, with a role that may create and drop databases (and whatever your migrations need). A container works, extensions included: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16 -c max_connections=300`. Use a server you can throw away: stutter creates `tpl_*` and `r<pid>_*` databases, leaves the templates behind, and your service connects with the same role. stutter does not pass the variable itself to your service; the placeholders below carry the address and password.
 
-Without the variable, stutter uses the cluster that `make pg` starts in a stutter checkout. `make pg` prints the value to export so it works from any directory.
+Without the variable, stutter looks for the cluster `make pg` starts, in the current directory, so that works only from a stutter checkout. To use that cluster from your own project, export the value `make pg` prints.
 
 Describe the service in a `stutter.json`.
 
