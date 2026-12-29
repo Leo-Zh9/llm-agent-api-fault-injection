@@ -386,7 +386,7 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 			cmd.Env = append(cmd.Env, r.Replace(e))
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("migrate_cmd: %w\n%s", err, out)
+			return fmt.Errorf("migrate_cmd: %w\n%s", err, target.HidePasswords(string(out)))
 		}
 	}
 	if len(p.SetupRequests) > 0 {

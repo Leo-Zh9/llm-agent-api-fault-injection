@@ -15,3 +15,10 @@ func TestDatabaseURLIsNotInherited(t *testing.T) {
 		}
 	}
 }
+
+func TestHidePasswords(t *testing.T) {
+	got := HidePasswords("cannot reach postgres://app:p%40ss@db:5432/x, see http://h:80/a")
+	if want := "cannot reach postgres://app:[redacted]@db:5432/x, see http://h:80/a"; got != want {
+		t.Errorf("got %s", got)
+	}
+}
