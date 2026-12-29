@@ -57,7 +57,9 @@ if [ -n "${PR:-}" ]; then
 fi
 
 if [ "${REF:-}" = latest-release ]; then
-  REF=refs/tags/$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+  # On an error gh prints the reply, so drop it: no tag is reported as BROKEN.
+  tag=$(gh api "repos/$REPO/releases/latest" --jq .tag_name) || tag=
+  REF=refs/tags/$tag
 fi
 
 sha=$(git ls-remote "https://github.com/$REPO" "${REF:-HEAD}" | cut -f1)
