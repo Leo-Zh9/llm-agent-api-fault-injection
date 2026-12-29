@@ -17,15 +17,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: hunt-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   hunt:
     name: ${{ matrix.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    # Per target, so one slow hunt does not hold up the next run of the others.
+    concurrency:
+      group: hunt-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
