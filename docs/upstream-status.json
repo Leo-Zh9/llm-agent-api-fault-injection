@@ -167,7 +167,7 @@
         "c1": {
           "text": "The webhook event is recorded in one commit and the credits granted in another; if the server dies between them, every retry is skipped and the credits are never granted.",
           "upstream": "https://github.com/wasp-lang/open-saas/issues/796",
-          "status": "filed as #796; a maintainer's fix is open as #813"
+          "status": "filed as #796; fixed on main by #813"
         }
       },
       "faults": {

@@ -2,7 +2,7 @@
 
 stutter found that paid credits are lost for good if the server dies while granting them.
 
-**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). A wasp maintainer opened a fix in [#813](https://github.com/wasp-lang/open-saas/pull/813). Not merged yet: the 0.27 template (2026-12-23) still saves the event before granting the credits.
+**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). Fixed on `main` by a wasp maintainer in [#813](https://github.com/wasp-lang/open-saas/pull/813), which saves the event and grants the credits in one transaction. The newest released template, 0.27 (2026-12-23), does not have the fix.
 
 | | |
 |---|---|
@@ -16,7 +16,7 @@ stutter found that paid credits are lost for good if the server dies while grant
 
 `processWebhookEventOnce` saves the event id first and grants the credits second, as two separate statements ([processedWebhookEvent.ts#L21-L45](https://github.com/wasp-lang/open-saas/blob/a7a9966b84/template/app/src/payment/processedWebhookEvent.ts#L21-L45)). If the process dies between them (a deploy, an out-of-memory kill, a restart), the saved id stays. Every retry of that event is then skipped as already processed and answered 2xx. The payment provider stops retrying, and the user never gets the credits they paid for. The cleanup in the `catch` only runs when the handler throws, not when the process is gone.
 
-On `main` the same helper guards the credit grant for Stripe, Polar, Lemon Squeezy and Paddle. In the released 0.26 template every Stripe event goes through it, so subscription changes can be lost the same way.
+On `main` at `a7a9966` the same helper guards the credit grant for Stripe, Polar, Lemon Squeezy and Paddle. In the released 0.26 template every Stripe event goes through it, so subscription changes can be lost the same way.
 
 ## How it was checked
 

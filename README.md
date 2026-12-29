@@ -6,7 +6,7 @@ It also tests LLM agent apps, where a double-clicked approval can issue a refund
 
 ## What it has found
 
-Reports sent to other projects. As of 2026-12-29, a maintainer is working on one of them and none is fixed. A script updates this table from GitHub every day ([what the status words mean](docs/upstream.md#status-words-in-the-readme-table)).
+Reports sent to other projects. As of 2026-12-29, one of them is fixed. A script updates this table from GitHub every day ([what the status words mean](docs/upstream.md#status-words-in-the-readme-table)).
 
 <!-- bugs:start -->
 | Project | Bug | Link | Filed | Status | Last activity |
@@ -16,10 +16,10 @@ Reports sent to other projects. As of 2026-12-29, a maintainer is working on one
 | [getpaykit/paykit](docs/targets/paykit.md) | A delayed or retried subscription event overwrites newer state, and a stale event about an old subscription ends the current one | [#222](https://github.com/getpaykit/paykit/issues/222) | 2026-12-16 | Awaiting response | none yet |
 | [getpaykit/paykit](docs/targets/paykit.md) | If the app dies after claiming a webhook, an automatic retry within 5 minutes is answered 200 as a duplicate and the event is never applied | [#223](https://github.com/getpaykit/paykit/issues/223) | 2026-12-16 | Awaiting response | none yet |
 | [boxyhq/saas-starter-kit](docs/targets/boxyhq.md) | Out-of-order Stripe webhooks bring back deleted subscriptions, and the billing page shows the plan as current | [#2590](https://github.com/boxyhq/saas-starter-kit/issues/2590) | 2026-12-16 | Community comment | 2026-12-19 (1 comment) |
-| [wasp-lang/open-saas](docs/targets/open-saas.md) | Paid credits are never granted if the server dies (a deploy, for example) between recording the webhook event and granting the credits | [#796](https://github.com/wasp-lang/open-saas/issues/796) | 2026-12-16 | Maintainer replied | 2026-12-29 (5 comments) |
+| [wasp-lang/open-saas](docs/targets/open-saas.md) | Paid credits are never granted if the server dies (a deploy, for example) between recording the webhook event and granting the credits | [#796](https://github.com/wasp-lang/open-saas/issues/796) | 2026-12-16 | Fixed | 2026-12-29 (5 comments) |
 <!-- bugs:end -->
 
-On 2026-12-29 a wasp maintainer opened a fix for open-saas #796 in [#813](https://github.com/wasp-lang/open-saas/pull/813).
+A wasp maintainer fixed open-saas #796 in [#813](https://github.com/wasp-lang/open-saas/pull/813), merged on 2026-12-29.
 
 Found and not reported:
 
