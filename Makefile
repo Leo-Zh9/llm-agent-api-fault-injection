@@ -3,8 +3,11 @@ export GO
 
 .PHONY: demo pg build trace test bench explore hunt stop clean miniagent agent-bench
 
-# One command: start Postgres, build, run the full measurement suite.
-demo: pg build trace bench
+# One command: start Postgres, build, run the full measurement suite. It writes
+# to .demo-results, so the published numbers in results/ stay as committed;
+# `make bench` regenerates those.
+demo: pg build trace
+	./bin/stutter bench -config targets/minipay/stutter.json -out .demo-results
 
 pg:
 	@./scripts/bootstrap.sh
@@ -48,4 +51,4 @@ stop:
 	@$$(cat .pgbin)/pg_ctl -D .pgdata stop -m fast
 
 clean: stop
-	rm -rf bin .pgdata .pgsock .pgbin .pgport .venv .schema.sql
+	rm -rf bin .demo-results .pgdata .pgsock .pgbin .pgport .venv .schema.sql
