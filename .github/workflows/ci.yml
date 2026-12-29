@@ -57,3 +57,16 @@ jobs:
         run: |
           echo "stutter hunt exited ${{ steps.stutter.outputs.exit-code }}, expected ${{ matrix.expect }}"
           test "${{ steps.stutter.outputs.exit-code }}" = "${{ matrix.expect }}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: stutter-hunt-${{ matrix.variant }}
+          path: artifact
+      - name: Check that the artifact holds the report and no recorded credentials
+        run: |
+          find artifact -type f | sort
+          test -f artifact/REPORT.md
+          test -z "$(find artifact -name '*.credentials')"
+          if [ "${{ matrix.expect }}" = 1 ]; then
+            test -f artifact/finding-1/repro.sh
+            test -f "hunt-${{ matrix.variant }}/finding-1/webhook.credentials"
+          fi
