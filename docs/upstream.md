@@ -16,7 +16,7 @@ Bugs that stutter found in other projects, ordered by how much they can hurt the
 2. The suspected cause.
 3. The steps to reproduce it.
 
-Reports do not mention or link to stutter.
+New reports do not mention or link to stutter.
 
 ## Status words in the README table
 
