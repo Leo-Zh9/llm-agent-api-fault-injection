@@ -51,12 +51,20 @@ if ! "$PGBIN/pg_ctl" -D .pgdata status >/dev/null 2>&1; then
   # fsync, synchronous_commit and full_page_writes only affect durability after
   # an OS crash. They do not change isolation levels or lock behaviour, which is
   # all stutter's faults depend on.
+  # The server gets a bare environment: SQL from the code under test can read it
+  # (COPY ... FROM PROGRAM), so it must not hold the caller's credentials.
+  env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
   "$PGBIN/pg_ctl" -D .pgdata -l .pgdata/server.log -w start -o \
     "$SOCKET_OPT -p $PGPORT -c listen_addresses=127.0.0.1 -c max_connections=300 \
      -c fsync=off -c synchronous_commit=off -c full_page_writes=off" >/dev/null
 fi
 if [ "$SOCK" = 127.0.0.1 ]; then
   echo "postgres ready on 127.0.0.1:$PGPORT"
+  URL="postgres://postgres@127.0.0.1:$PGPORT/postgres"
 else
   echo "postgres ready on $SOCK and 127.0.0.1:$PGPORT"
+  DIR="${SOCK//%/%25}"
+  URL="postgres://postgres@/postgres?host=${DIR// /%20}&port=$PGPORT"
 fi
+echo "to run stutter from another directory:"
+echo "  export STUTTER_DATABASE_URL='$URL'"

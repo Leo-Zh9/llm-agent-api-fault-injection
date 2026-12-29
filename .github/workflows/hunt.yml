@@ -1,0 +1,108 @@
+# Hunts other people's apps with nobody at the keyboard: see docs/unattended.md.
+# This repository is public, so logs and artifacts are too. Only counts are
+# printed; reports and repro scripts are uploaded encrypted.
+name: hunt
+on:
+  push:
+    branches: ["hunt/**"]
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run targets that were already checked
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    # Per target, so one slow hunt does not hold up the next run of the others.
+    concurrency:
+      group: hunt-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: open-saas, repo: wasp-lang/open-saas, node: "26" }
+          - { target: open-saas-pr802, repo: wasp-lang/open-saas, node: "26", pr: 802, ref: refs/pull/802/merge }
+          - { target: react-starter-kit, repo: kriasoft/react-starter-kit, node: "24" }
+          - { target: saas-starter, repo: nextjs/saas-starter, node: "24" }
+          - { target: boxyhq, repo: boxyhq/saas-starter-kit, node: "24" }
+          - { target: talivia, repo: talivia-group/talivia, node: "24" }
+          - { target: paykit, repo: getpaykit/paykit, node: "24" }
+          - { target: sync-engine, repo: stripe/sync-engine, node: "24" }
+          - { target: medusa, repo: medusajs/medusa, node: "24", ref: latest-release }
+    env:
+      TARGET: ${{ matrix.target }}
+      REPO: ${{ matrix.repo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          REF: ${{ matrix.ref }}
+          PR: ${{ matrix.pr }}
+          FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/hunt/check.sh
+      # No caches anywhere: the job runs third-party code, and a cache it wrote
+      # would be restored by workflows that can write to this repository.
+      - if: steps.check.outputs.action == 'run'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: steps.check.outputs.action == 'run'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true # Wasp needs a newer 26.x than the runner has cached
+      - if: steps.check.outputs.action == 'run'
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - if: steps.check.outputs.action == 'run'
+        name: Hunt
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          go build -o "$RUNNER_TEMP/stutter" ./cmd/stutter
+          scripts/hunt/isolate.sh "$TARGET" "$SHA" "$RUNNER_TEMP/stutter" "$RUNNER_TEMP/result"
+      - id: report
+        if: steps.check.outputs.action == 'run'
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+        run: scripts/hunt/report.sh "$TARGET" "$REPO" "$SHA" "$RUNNER_TEMP/result"
+      - if: steps.check.outputs.action == 'run'
+        uses: actions/upload-artifact@v4
+        with:
+          # Kept apart so that a broken run does not bury the last real result.
+          name: ${{ steps.report.outputs.state == 'ok' && 'findings' || 'broken-log' }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/result/findings.tgz.enc
+          if-no-files-found: error
+          retention-days: 90
+      - if: steps.report.outputs.state == 'ok'
+        name: Remember this pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.check.outputs.checked }}-${{ steps.report.outputs.result }}
+          path: ${{ runner.temp }}/result/marker.txt
+          retention-days: 90
+      - if: steps.report.outputs.state == 'broken'
+        name: Remember that it is broken today
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.check.outputs.broken }}
+          path: ${{ runner.temp }}/result/marker.txt
+          retention-days: 2
+      - name: Fail if broken
+        if: steps.report.outputs.state == 'broken' || steps.check.outputs.action == 'broken'
+        run: exit 1

@@ -4,9 +4,13 @@ package pgenv
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -14,18 +18,113 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Env struct {
-	SocketDir string
-	Port      string
-	User      string
-	admin     *pgxpool.Pool
-	counter   atomic.Int64
-	prefix    string
+// Server is where PostgreSQL listens and who to connect as. Host is a unix
+// socket directory or a TCP host.
+type Server struct {
+	Host     string
+	Port     string
+	User     string
+	Password string
 }
 
-// FromRepo finds the socket started by scripts/bootstrap.sh. STUTTER_PGHOST
-// overrides it; use 127.0.0.1 for a local TCP-only cluster.
+func (s Server) socket() bool { return strings.HasPrefix(s.Host, "/") }
+
+// DSN is a libpq keyword string over the configured transport.
+func (s Server) DSN(db string) string {
+	pw := ""
+	if s.Password != "" {
+		pw = " password=" + quoteDSN(s.Password)
+	}
+	return fmt.Sprintf("host=%s port=%s user=%s%s dbname=%s sslmode=disable", quoteDSN(s.Host), s.Port, quoteDSN(s.User), pw, db)
+}
+
+func quoteDSN(v string) string {
+	if v != "" && !strings.ContainsAny(v, " \t\n'\\") {
+		return v
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
+}
+
+func (s Server) userinfo() string {
+	if s.Password != "" {
+		return url.UserPassword(s.User, s.Password).String()
+	}
+	return url.User(s.User).String()
+}
+
+// URL is a postgres:// URL over TCP, for drivers and ORMs that only take URLs
+// (Prisma, postgres.js). A server known by its socket directory is reached on
+// 127.0.0.1.
+func (s Server) URL(db string) string {
+	host := s.Host
+	if s.socket() {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", s.userinfo(), net.JoinHostPort(host, s.Port), db)
+}
+
+// SocketURL is a postgres:// URL over the unix socket, or URL for a server
+// reached over TCP. Services that open many short-lived connections should use
+// a socket: on TCP, killed processes leave thousands of TIME_WAIT sockets and
+// exhaust ephemeral ports.
+func (s Server) SocketURL(db string) string {
+	if !s.socket() {
+		return s.URL(db)
+	}
+	dir := strings.NewReplacer("%", "%25", " ", "%20", "&", "%26", "#", "%23").Replace(s.Host)
+	return fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", s.userinfo(), db, dir, s.Port)
+}
+
+type Env struct {
+	Server
+	admin    *pgxpool.Pool
+	counter  atomic.Int64
+	prefix   string
+	strategy string // how CREATE DATABASE copies the template
+}
+
+// URLVar names the server to use, as a postgres:// URL. It holds a password,
+// so it is never passed on to the code under test (see package target).
+const URLVar = "STUTTER_DATABASE_URL"
+
+// serverFromURL reads a postgres:// URL into the server and the database to
+// run CREATE DATABASE from. Errors never repeat the URL, which may hold a
+// password.
+func serverFromURL(raw string) (Server, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return Server{}, "", fmt.Errorf("%s must be a postgres://user:password@host:port/database URL", URLVar)
+	}
+	switch u.Query().Get("sslmode") {
+	case "require", "verify-ca", "verify-full":
+		return Server{}, "", fmt.Errorf("%s: stutter connects without TLS, because its commit proxy reads the wire protocol; use a local server with sslmode=disable", URLVar)
+	}
+	c, err := pgx.ParseConfig(raw)
+	if err != nil {
+		return Server{}, "", fmt.Errorf("%s: cannot parse the URL", URLVar)
+	}
+	db := c.Database
+	if db == "" {
+		db = "postgres"
+	}
+	return Server{Host: c.Host, Port: strconv.Itoa(int(c.Port)), User: c.User, Password: c.Password}, db, nil
+}
+
+// FromRepo connects to the server named by STUTTER_DATABASE_URL, or else
+// finds the socket started by scripts/bootstrap.sh under root. STUTTER_PGHOST
+// overrides that socket; use 127.0.0.1 for a local TCP-only cluster.
 func FromRepo(root string) (*Env, error) {
+	if raw := os.Getenv(URLVar); raw != "" {
+		s, db, err := serverFromURL(raw)
+		if err != nil {
+			return nil, err
+		}
+		e, err := connect(s, db)
+		if err != nil {
+			return nil, fmt.Errorf("postgres not reachable with %s (%s port %s): %w\nCheck the URL, or unset it, run `make pg` in a stutter checkout and export what it prints.", URLVar, s.Host, s.Port, err)
+		}
+		return e, nil
+	}
 	host := os.Getenv("STUTTER_PGHOST")
 	if host == "" {
 		host = filepath.Join(root, ".pgsock")
@@ -39,8 +138,20 @@ func FromRepo(root string) (*Env, error) {
 	if port == "" {
 		port = "5432"
 	}
-	e := &Env{SocketDir: host, Port: port, User: "postgres", prefix: fmt.Sprintf("r%d_", os.Getpid())}
-	cfg, err := pgxpool.ParseConfig(e.DSN("postgres"))
+	e, err := connect(Server{Host: host, Port: port, User: "postgres"}, "postgres")
+	if err != nil {
+		return nil, fmt.Errorf("postgres not reachable at %s: %w\nEither set %s=postgres://user:password@localhost:5432/postgres to a PostgreSQL 15 or newer server that stutter may create and drop databases on,\nor run `make pg` in a stutter checkout and export what it prints.", host, err, URLVar)
+	}
+	return e, nil
+}
+
+func connect(s Server, adminDB string) (*Env, error) {
+	// Containers that share a server also share process ids, and a killed run
+	// leaves its databases behind, so the pid alone is not unique.
+	var id [4]byte
+	rand.Read(id[:])
+	e := &Env{Server: s, prefix: fmt.Sprintf("r%d_%x_", os.Getpid(), id)}
+	cfg, err := pgxpool.ParseConfig(e.DSN(quoteDSN(adminDB)))
 	if err != nil {
 		return nil, err
 	}
@@ -49,31 +160,23 @@ func FromRepo(root string) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := e.admin.Ping(context.Background()); err != nil {
-		return nil, fmt.Errorf("postgres not reachable at %s (run scripts/bootstrap.sh): %w", host, err)
+	var version int
+	var fsync string
+	if err := e.admin.QueryRow(context.Background(), `SELECT current_setting('server_version_num')::int, current_setting('fsync')`).Scan(&version, &fsync); err != nil {
+		e.admin.Close()
+		return nil, err
+	}
+	if version < 150000 {
+		e.admin.Close()
+		return nil, fmt.Errorf("stutter needs PostgreSQL 15 or newer, this server is %d", version/10000)
+	}
+	// FILE_COPY is faster than WAL_LOG for small templates with fsync off,
+	// and much slower with it on, as it checkpoints around every copy.
+	e.strategy = "FILE_COPY"
+	if fsync == "on" {
+		e.strategy = "WAL_LOG"
 	}
 	return e, nil
-}
-
-// DSN is a libpq keyword string over the configured transport.
-func (e *Env) DSN(db string) string {
-	return fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=disable", e.SocketDir, e.Port, e.User, db)
-}
-
-// URL is a postgres:// URL over TCP on 127.0.0.1, for drivers and ORMs that
-// only take URLs (Prisma, postgres.js).
-func (e *Env) URL(db string) string {
-	return fmt.Sprintf("postgres://%s@127.0.0.1:%s/%s?sslmode=disable", e.User, e.Port, db)
-}
-
-// SocketURL is a postgres:// URL over the unix socket. Services that open
-// many short-lived connections should use it: on TCP, killed processes leave
-// thousands of TIME_WAIT sockets and exhaust ephemeral ports.
-func (e *Env) SocketURL(db string) string {
-	if e.SocketDir == "127.0.0.1" {
-		return e.URL(db)
-	}
-	return fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", e.User, db, e.SocketDir, e.Port)
 }
 
 func (e *Env) Admin() *pgxpool.Pool { return e.admin }
@@ -110,11 +213,10 @@ func (e *Env) ExecIn(ctx context.Context, db, sql string) error {
 }
 
 // Clone copies the template into a new database and returns its name.
-// FILE_COPY is faster than WAL_LOG for small templates with fsync off.
 func (e *Env) Clone(ctx context.Context, template string) (string, error) {
 	name := fmt.Sprintf("%s%d", e.prefix, e.counter.Add(1))
-	_, err := e.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
-		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize()))
+	_, err := e.admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY %s",
+		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize(), e.strategy))
 	return name, err
 }
 

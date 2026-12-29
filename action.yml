@@ -14,14 +14,14 @@ inputs:
     description: Extra flags for stutter hunt, e.g. "-no-crash" or "-lanes 4".
     default: ""
   upload:
-    description: Upload the hunt directory as a workflow artifact.
+    description: Upload the hunt directory as a workflow artifact, without its *.credentials files.
     default: "true"
   artifact-name:
     description: Name of that artifact. Give each job its own if several jobs hunt.
     default: stutter-hunt
 outputs:
   exit-code:
-    description: 0 when no fault changed the final state, 1 when a finding was shrunk and reported.
+    description: 0 when no fault changed the final state, 1 when a finding was shrunk and reported, 2 when stutter could not judge the service.
     value: ${{ steps.hunt.outputs.exit-code }}
 runs:
   using: composite
@@ -68,5 +68,8 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name }}
-        path: ${{ inputs.working-directory }}/${{ inputs.out }}
+        # Files named *.credentials hold recorded credentials.
+        path: |
+          ${{ inputs.working-directory }}/${{ inputs.out }}
+          !${{ inputs.working-directory }}/${{ inputs.out }}/**/*.credentials
         if-no-files-found: ignore

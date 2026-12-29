@@ -11,6 +11,13 @@
 #                            v2.4.18 source and the mutant builds in targets/formance/mutants
 # Needs git, node (with pnpm), Go, and network access. About 2 GB on disk.
 set -euo pipefail
+# The installs and builds below run third-party code: drop credentials first.
+for name in $(compgen -e); do
+  case "$(printf %s "$name" | tr a-z A-Z)" in
+    ANTHROPIC_* | OPENAI_* | *_KEY | *_KEY_ID | *_APIKEY | *_TOKEN | *_PAT | *_SECRET | *_PASSWORD | *_PASSWD | *_PASS | *_PASSPHRASE | *_CREDENTIALS | \
+      API_KEY | TOKEN | SECRET | PASSWORD | PGPASSWORD | SSH_AUTH_SOCK | KUBECONFIG | NETRC | STUTTER_DATABASE_URL) unset "$name" ;;
+  esac
+done
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 GO="${GO:-$(command -v go || echo "$HOME/sdk/go/bin/go")}"

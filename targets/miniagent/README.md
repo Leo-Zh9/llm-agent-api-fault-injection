@@ -7,7 +7,7 @@ A small support agent built the way real LangGraph apps are, used to measure stu
 - `issue_refund` pauses with `interrupt()` until a human approves through `POST /threads/{id}/approve`.
 - `POST /chat` carries a client `message_id`. The correct app claims it first, holds an advisory lock while the run is in flight, returns the stored reply to a late duplicate, and finishes a run that a crash cut short.
 
-The model is stutter's scripted model ([model.json](model.json)); no API key is used. The workload ([workload.py](workload.py)) runs four conversations: a refund that is approved, a note, a status question, and a refund that is rejected.
+The model is stutter's scripted model ([model.json](model.json)); no API key is used. [stutter.claude.json](stutter.claude.json) runs the same app against recorded Claude replies instead ([usage](../../docs/usage.md#claude-recorded-and-replayed)). The workload ([workload.py](workload.py)) runs four conversations: a refund that is approved, a note, a status question, and a refund that is rejected.
 
 | Variant (`BUG=`) | Defect | The fault that should find it |
 |---|---|---|

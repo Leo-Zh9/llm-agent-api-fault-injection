@@ -37,6 +37,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,6 +126,12 @@ type Call struct {
 	Step  int      `json:"step"`
 	Tools []string `json:"tools,omitempty"` // tool calls issued
 	Miss  string   `json:"miss,omitempty"`
+	// Issued is Tools with their arguments.
+	Issued []ResolvedCall `json:"-"`
+	// Conv names the conversation with its tool-call ids left out, so equal
+	// prompts can be counted across runs. Bytes is the request's size.
+	Conv  string `json:"-"`
+	Bytes int    `json:"-"`
 }
 
 // Server serves one script on a local port.
@@ -468,6 +475,14 @@ func deref(ref string, tools []string) (any, error) {
 	return v, nil
 }
 
+var callID = regexp.MustCompile(`call_[0-9a-f]{24}`)
+
+func convName(msgs []message) string {
+	b, _ := json.Marshal(msgs)
+	h := sha256.Sum256(callID.ReplaceAll(b, []byte("call")))
+	return hex.EncodeToString(h[:12])
+}
+
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var req chatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -496,7 +511,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", a.Key, n)))
 	answerID := hex.EncodeToString(h[:12])
 	s.minted["chatcmpl-"+answerID] = "<model-message-id>"
-	c := Call{Turn: a.Turn, Step: a.Step}
+	c := Call{Turn: a.Turn, Step: a.Step, Issued: a.ToolCalls, Conv: convName(req.Messages), Bytes: int(r.ContentLength)}
 	for i := range a.ToolCalls {
 		th := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", answerID, i)))
 		a.ToolCalls[i].ID = "call_" + hex.EncodeToString(th[:12])

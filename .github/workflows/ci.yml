@@ -14,7 +14,13 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: astral-sh/setup-uv@v6
-      - run: make test
+      # Without the miniagent virtualenv the agent-mode tests skip; require them.
+      - run: make miniagent test
+        env:
+          STUTTER_REQUIRE_AGENT: "1"
+          # Runs 7 of the 12 seeded environment bugs, once each (docs/agents.md).
+          # `make test` without this runs all 12, ten times each.
+          STUTTER_ENV_FAST: "1"
 
   # Uses the action the way another repository would: stutter checked out into a
   # subfolder, run from the workspace root, against minipay as the service.
@@ -51,3 +57,16 @@ jobs:
         run: |
           echo "stutter hunt exited ${{ steps.stutter.outputs.exit-code }}, expected ${{ matrix.expect }}"
           test "${{ steps.stutter.outputs.exit-code }}" = "${{ matrix.expect }}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: stutter-hunt-${{ matrix.variant }}
+          path: artifact
+      - name: Check that the artifact holds the report and no recorded credentials
+        run: |
+          find artifact -type f | sort
+          test -f artifact/REPORT.md
+          test -z "$(find artifact -name '*.credentials')"
+          if [ "${{ matrix.expect }}" = 1 ]; then
+            test -f artifact/finding-1/repro.sh
+            test -n "$(find "hunt-${{ matrix.variant }}" -name '*.credentials')"
+          fi

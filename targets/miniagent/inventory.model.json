@@ -1,0 +1,10 @@
+{
+  "turns": [
+    {"user": "ship order 1001",
+     "steps": [
+       {"tool_calls": [{"name": "check_stock", "args": {"skus": ["WID", "GAD", "CAB"]}}]},
+       {"tool_calls": [{"name": "ship_order", "args": {"order_id": 1001, "items": [{"sku": "WID", "qty": 2}, {"sku": "GAD", "qty": 1}, {"sku": "CAB", "qty": 3}]}}]},
+       {"content": "Order 1001 has shipped."}
+     ]}
+  ]
+}

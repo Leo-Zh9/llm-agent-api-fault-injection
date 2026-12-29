@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Leo-Zh9/stutter/internal/check"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/replay"
 	"github.com/Leo-Zh9/stutter/internal/shrink"
@@ -24,25 +25,35 @@ type Runner struct {
 	Trace []trace.Entry
 	Lanes int
 	Seed  int64
+	// AllowStatusChanges lets the fault-free replay end requests with other
+	// statuses than the trace recorded: for a trace replayed on purpose
+	// against a different build.
+	AllowStatusChanges bool
 
 	mu        sync.Mutex
 	baselines map[string]*oracle.Canon
+	reports   map[string]check.Report // state checks of each baseline
 	runs      int
+	modelErr  error
 }
 
 // Outcome of one faulted run.
 type Outcome struct {
 	Schedule replay.Schedule `json:"schedule"`
 	Fired    bool            `json:"fired"` // every fault in the schedule fired
-	// Diverged: a scripted model was asked something its script does not
+	// Diverged: the model was asked something its script or recording does not
 	// cover, in this run or in its baseline. Like a fault that did not
 	// fire, it is never a pass and never a failure.
 	Diverged bool              `json:"diverged,omitempty"`
 	Failed   bool              `json:"failed"`
 	Diff     []oracle.DiffLine `json:"diff,omitempty"`
 	Err      string            `json:"error,omitempty"`
-	// Why says why a held-commit fault did not fire (replay.Why*).
+	// Why says why a held-commit fault did not fire (replay.Why*), or what
+	// the model was asked in a diverged run.
 	Why []string `json:"why,omitempty"`
+	// Violations are the state checks the faulted run's database breaks.
+	// They do not set Failed, which is the oracle's verdict.
+	Violations []check.Violation `json:"violations,omitempty"`
 }
 
 func key(seqs []int) string { return fmt.Sprint(seqs) }
@@ -60,10 +71,47 @@ func (r *Runner) count() {
 	r.mu.Unlock()
 }
 
-// ErrDiverged marks a baseline whose conversation left the model script, for
-// example because shrinking dropped the request that started it. It is not
-// cached, and a schedule compared against it neither passes nor fails.
-var ErrDiverged = errors.New("baseline left the model script")
+// noteModel remembers err if a model call caused it.
+func (r *Runner) noteModel(err error) {
+	if errors.Is(err, replay.ErrModel) {
+		r.mu.Lock()
+		r.modelErr = err
+		r.mu.Unlock()
+	}
+}
+
+// ModelErr returns the last refused or failed model call in a Check since the
+// previous ModelErr. Shrinking counts such a run as one that did not fire, so
+// the caller has to ask before it trusts the result.
+func (r *Runner) ModelErr() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.modelErr
+	r.modelErr = nil
+	return err
+}
+
+// report stores a baseline's state checks; r.mu is held.
+func (r *Runner) report(seqs []int, rep check.Report) {
+	if r.reports == nil {
+		r.reports = map[string]check.Report{}
+	}
+	r.reports[key(seqs)] = rep
+}
+
+// Normal is the state checks' verdict on the fault-free run of these
+// requests, once a baseline of them has been taken.
+func (r *Runner) Normal(seqs []int) check.Report {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reports[key(seqs)]
+}
+
+// ErrDiverged marks a baseline whose conversation left the model script or
+// recording, for example because shrinking dropped the request that started
+// it. It is not cached, and a schedule compared against it neither passes nor
+// fails.
+var ErrDiverged = errors.New("baseline diverged from the model")
 
 // Baseline replays the given subset of the trace with no faults. Results are
 // cached per subset.
@@ -87,6 +135,7 @@ func (r *Runner) Baseline(ctx context.Context, seqs []int) (*oracle.Canon, error
 	}
 	r.mu.Lock()
 	r.baselines[key(seqs)] = res.Canon
+	r.report(seqs, res.Report)
 	r.mu.Unlock()
 	return res.Canon, nil
 }
@@ -95,6 +144,31 @@ func (r *Runner) Baseline(ctx context.Context, seqs []int) (*oracle.Canon, error
 // mean the target has nondeterminism the catalog rule cannot see; the
 // offending columns are named so they can be marked in Options.Ignore.
 func (r *Runner) CheckStable(ctx context.Context) error {
+	if err := r.checkStable(ctx); err != nil {
+		return err
+	}
+	return r.checkWrites(ctx)
+}
+
+// checkWrites fails when the whole trace leaves the database as starting the
+// service does. Every fault would then pass, most likely because the service
+// writes to some other database.
+func (r *Runner) checkWrites(ctx context.Context) error {
+	full, err := r.Baseline(ctx, replay.Full(r.Trace).Seqs)
+	if err != nil {
+		return err
+	}
+	idle, err := r.Baseline(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if len(oracle.Diff(idle, full)) > 0 {
+		return nil
+	}
+	return fmt.Errorf("the fault-free replay changed nothing in the database, so no fault can be judged. Check that the service connects to the address stutter gives it ({DATABASE_URL} or {DSN} in env or start), and that its tables are in \"schemas\" (%s) and not all under \"ignore\" or \"ignore_tables\"", strings.Join(r.Cfg.Oracle.Schemas, ", "))
+}
+
+func (r *Runner) checkStable(ctx context.Context) error {
 	if len(r.Cfg.Bands) > 0 {
 		return r.inferIDs(ctx)
 	}
@@ -111,7 +185,10 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 	}
 	for _, x := range []replay.Result{a, b} {
 		if x.ModelMisses > 0 {
-			return fmt.Errorf("the fault-free run left the model script (fix the script): %s", x.MissReason)
+			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
+		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
 		}
 	}
 	if d := oracle.Diff(a.Canon, b.Canon); len(d) > 0 {
@@ -123,30 +200,95 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 		r.baselines = map[string]*oracle.Canon{}
 	}
 	r.baselines[key(s.Seqs)] = a.Canon
+	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
+}
+
+// checkStatuses fails a fault-free run that did not get the recorded response
+// statuses. A service that refuses the replay (an expired token, an unsigned
+// webhook) does nothing under any fault, which would read as a pass.
+func (r *Runner) checkStatuses(res replay.Result) error {
+	if r.AllowStatusChanges {
+		return nil
+	}
+	var lines []string
+	refused, delivery := false, false
+	for _, e := range r.Trace {
+		got, ok := res.Status[e.Seq]
+		if !ok || got == e.Status {
+			continue
+		}
+		refused = refused || got == 401 || got == 403
+		delivery = delivery || e.Kind == trace.Webhook
+		lines = append(lines, fmt.Sprintf("  #%d %s %s: recorded %d, got %d", e.Seq, e.Method, trace.RedactFields(e.Path), e.Status, got))
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if n := len(lines); n > 10 {
+		lines = append(lines[:10], fmt.Sprintf("  and %d more", n-10))
+	}
+	msg := "the fault-free replay did not get the recorded response statuses, so no fault can be judged:\n" + strings.Join(lines, "\n")
+	if refused {
+		msg += "\nThe service refused a credential. Set \"headers\" in stutter.json to one it accepts, such as {\"Authorization\": \"Bearer ${TEST_TOKEN}\"}, or create the recorded session or token with prepare.seed_file."
+	}
+	if delivery {
+		msg += "\nA webhook delivery ended differently. If the service verifies signatures, set webhooks.signing and webhooks.secret."
+	}
+	return errors.New(msg + "\nOtherwise give the service the env and seed data it had at record time, or record again. If the change is intended (a different build, through -env), pass -allow-status-changes.")
+}
+
+// Testable fails when no request in the trace may be sent twice, or when the
+// service refused every one that may: no schedule could find anything, and an
+// empty hunt is not a pass.
+func (r *Runner) Testable() error {
+	p := r.Cfg.Policy()
+	refused := 0
+	for _, e := range r.Trace {
+		if !p.Retryable(e) {
+			continue
+		}
+		if e.Status < 400 {
+			return nil
+		}
+		refused++
+	}
+	if refused > 0 {
+		return fmt.Errorf("nothing to test: the service answered all %d retryable requests in the trace with an error when it was recorded. Fix the workload (credentials, seed data) and record again", refused)
+	}
+	h := p.KeyHeader
+	if h == "" {
+		h = trace.DefaultKeyHeader
+	}
+	return fmt.Errorf("nothing to test: no request in the trace may be retried. API calls need the %s header (set idempotency_header if yours has another name, or retry_rules), and webhooks need a path under webhooks.prefix", h)
 }
 
 // Check runs one schedule once and compares it with its baseline.
 func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outcome {
 	base, err := r.Baseline(ctx, s.Seqs)
 	if errors.Is(err, ErrDiverged) {
-		return Outcome{Schedule: s, Diverged: true}
+		return Outcome{Schedule: s, Diverged: true, Why: []string{err.Error()}}
 	}
 	if err != nil {
+		r.noteModel(err)
 		return Outcome{Schedule: s, Err: err.Error()}
 	}
 	res := replay.Run(ctx, r.Cfg, r.Trace, s, seed)
 	r.count()
 	if res.Err != nil {
+		r.noteModel(res.Err)
 		return Outcome{Schedule: s, Err: res.Err.Error()}
 	}
 	if res.ModelMisses > 0 {
-		return Outcome{Schedule: s, Diverged: true}
+		return Outcome{Schedule: s, Diverged: true, Why: []string{res.MissReason}}
 	}
 	o := Outcome{Schedule: s, Fired: res.NotFired == 0, Why: res.Why}
 	o.Diff = oracle.Diff(base, res.Canon)
 	o.Failed = o.Fired && len(o.Diff) > 0
+	if o.Fired {
+		o.Violations = r.Normal(s.Seqs).Faulted(res.Report)
+	}
 	return o
 }
 
@@ -373,6 +515,12 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 		if x.Err != nil {
 			return x.Err
 		}
+		if x.ModelMisses > 0 {
+			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
+		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
+		}
 	}
 	conn, err := pgx.Connect(ctx, r.Cfg.Env.DSN(r.Cfg.Template))
 	if err != nil {
@@ -408,6 +556,7 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.baselines = map[string]*oracle.Canon{key(s.Seqs): ca}
+	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
 }
@@ -457,7 +606,7 @@ func (r *Runner) CrashFaults(ctx context.Context, keyHeader string) (CrashSpace,
 			return cs, res.Err
 		}
 		if res.ModelMisses > 0 {
-			return cs, fmt.Errorf("the observation run left the model script: %s", res.MissReason)
+			return cs, fmt.Errorf("the observation run diverged from the model: %s", res.MissReason)
 		}
 		counts[i] = res.Commits
 		pend[i] = res.Pending

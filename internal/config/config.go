@@ -32,6 +32,8 @@ import (
 	"time"
 
 	"github.com/Leo-Zh9/stutter/internal/agentstub"
+	"github.com/Leo-Zh9/stutter/internal/check"
+	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
 	"github.com/Leo-Zh9/stutter/internal/replay"
@@ -75,7 +77,18 @@ type Webhooks struct {
 }
 
 type Model struct {
-	Script string `json:"script"` // path to the script JSON
+	// Script selects the scripted model: the path to the script JSON.
+	Script string `json:"script,omitempty"`
+	// Mode selects the Claude proxy instead (internal/modelproxy): "record"
+	// or "replay". STUTTER_MODEL_MODE overrides it.
+	Mode     string `json:"mode,omitempty"`
+	Cassette string `json:"cassette,omitempty"` // recorded replies, JSONL
+	// BudgetUSD caps the spend ledger in record mode. STUTTER_BUDGET_USD also
+	// sets a cap; the smaller of the two applies.
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+	// Normalize lists regular expressions for app-specific values that differ
+	// between runs (the first group, else the match).
+	Normalize []string `json:"normalize,omitempty"`
 	// InterruptSQL overrides the query that names the interrupt pending on
 	// thread $1 (NULL or '' if none); default: LangGraph's Postgres
 	// checkpointer (see replay.DefaultInterruptSQL).
@@ -102,20 +115,25 @@ type Config struct {
 	// framework's own bookkeeping, such as a checkpointer's tables.
 	IgnoreTables []string `json:"ignore_tables,omitempty"`
 	// Headers are sent on every replayed request (a static test token, for
-	// example). Values may use ${ENV} references; they are never recorded.
+	// example), over the recorded header of the same name. Values may use
+	// ${ENV} references; they are never recorded.
 	Headers map[string]string `json:"headers,omitempty"`
 	// RetryRules widen which API calls the client may retry (trace.Rule).
 	RetryRules []trace.Rule `json:"retry_rules,omitempty"`
-	// Model is a scripted model (agentstub) served to the service at
-	// {MODEL_URL} on every run: no recording, no paid calls.
+	// Model is the model served to the service at {MODEL_URL} on every run: a
+	// script (agentstub), or recorded and replayed Claude replies.
 	Model *Model `json:"model,omitempty"`
 	// Holds adds concurrent(#n@commitK) to a hunt: the ack of each commit
 	// point is held while a duplicate is sent. Off by default; it costs one
 	// run per commit point (two when it fires), plus HoldTimeout each time
 	// the duplicate cannot run.
 	Holds bool `json:"holds,omitempty"`
+	// Checks declare a correct final state (internal/check). They are
+	// evaluated after fault-free and faulted runs, next to the oracle.
+	Checks *check.Spec `json:"checks,omitempty"`
 
 	script *agentstub.Script
+	proxy  *modelproxy.Proxy
 
 	base  string
 	bands map[string][]pgenv.Band
@@ -152,11 +170,17 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: unknown webhooks.signing %q", path, c.Webhooks.Signing)
 	}
 	if c.Model != nil {
-		sc, err := agentstub.Load(c.Path(c.Model.Script))
-		if err != nil {
-			return nil, err
+		if v := os.Getenv("STUTTER_MODEL_MODE"); v != "" && c.Model.Script == "" {
+			c.Model.Mode = v
 		}
-		c.script = sc
+		if err := c.loadModel(); err != nil {
+			return nil, fmt.Errorf("%s: model: %w", path, err)
+		}
+	}
+	if c.Checks != nil {
+		if err := c.Checks.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: checks: %w", path, err)
+		}
 	}
 	for i, r := range c.RetryRules {
 		if r.Path == "" || (r.BodyKey == "") == (r.Resume == nil) {
@@ -269,6 +293,8 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 		Rules:     c.RetryRules,
 		Headers:   c.ResolvedHeaders(),
 		Model:     c.script,
+		Checks:    c.Checks,
+		Proxy:     c.proxy,
 		Webhooks: replay.WebhookPolicy{
 			Signing: c.Webhooks.Signing, Secret: c.Webhooks.Secret, Header: c.Webhooks.Header,
 			RetryAny: c.Webhooks.Retry == "non-2xx", MaxAttempts: c.Webhooks.MaxAttempts,
@@ -277,7 +303,20 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 	if c.Model != nil {
 		rc.InterruptSQL = c.Model.InterruptSQL
 	}
+	if c.proxy != nil && c.Model.Mode == modelproxy.Record {
+		rc.RequestTimeout = 5 * time.Minute // real replies take longer than a script's
+	}
 	return rc
+}
+
+// headerVar is the value a header's ${NAME} stands for: empty for stutter's own
+// key, which is not for the service under test.
+func (c *Config) headerVar(name string) string {
+	v := os.Getenv(name)
+	if c.proxy != nil && target.Withheld(name, v) {
+		return ""
+	}
+	return v
 }
 
 // ResolvedHeaders fills ${ENV} references in the static headers.
@@ -287,7 +326,21 @@ func (c *Config) ResolvedHeaders() map[string]string {
 	}
 	out := map[string]string{}
 	for k, v := range c.Headers {
-		out[k] = os.ExpandEnv(v)
+		out[k] = os.Expand(v, c.headerVar)
+	}
+	return out
+}
+
+// HeaderEnv is the NAME=value of every variable the static headers refer to. A
+// repro.sh expands them itself, and they are often credentials, which it does
+// not inherit.
+func (c *Config) HeaderEnv() []string {
+	var out []string
+	for _, v := range c.Headers {
+		os.Expand(v, func(name string) string {
+			out = append(out, name+"="+c.headerVar(name))
+			return ""
+		})
 	}
 	return out
 }
@@ -310,7 +363,7 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 		args := c.resolveCmd(p.SchemaCmd)
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = c.dir()
-		cmd.Env = append(os.Environ(), extraEnv...)
+		cmd.Env = append(target.InheritedEnv(), extraEnv...)
 		out, err := cmd.Output()
 		if err != nil {
 			return fmt.Errorf("schema_cmd: %w", err)
@@ -328,12 +381,12 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 		}
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = c.dir()
-		cmd.Env = append(os.Environ(), extraEnv...)
+		cmd.Env = append(target.InheritedEnv(), extraEnv...)
 		for _, e := range p.MigrateEnv {
 			cmd.Env = append(cmd.Env, r.Replace(e))
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("migrate_cmd: %w\n%s", err, out)
+			return fmt.Errorf("migrate_cmd: %w\n%s", err, target.HidePasswords(string(out)))
 		}
 	}
 	if len(p.SetupRequests) > 0 {
@@ -363,15 +416,21 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 	return nil
 }
 
-func (c *Config) runSetup(ctx context.Context, env *pgenv.Env, db string, extraEnv []string) error {
+func (c *Config) runSetup(ctx context.Context, env *pgenv.Env, db string, extraEnv []string) (err error) {
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
-	if c.script != nil {
-		stub, err := agentstub.Start(c.script)
-		if err != nil {
-			return err
+	if c.Model != nil {
+		url, done, startErr := c.StartModel(db)
+		if startErr != nil {
+			return startErr
 		}
-		defer stub.Close()
-		dbFor.Vars = map[string]string{"{MODEL_URL}": stub.URL}
+		defer func() {
+			// The service can answer 2xx after a failed model call, and the
+			// template would hold what it wrote instead.
+			if modelErr := done(); modelErr != nil && c.proxy != nil {
+				err = fmt.Errorf("model: %w", modelErr)
+			}
+		}()
+		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, c.Spec(extraEnv), dbFor)
 	if err != nil {

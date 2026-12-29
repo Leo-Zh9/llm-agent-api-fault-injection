@@ -4,6 +4,7 @@ package trace
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,9 +12,11 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Kind separates calls a client makes (api) from deliveries a provider makes
@@ -27,14 +30,46 @@ const (
 
 // Entry is one recorded request and the response the service gave.
 type Entry struct {
-	Seq      int               `json:"seq"`
-	Kind     Kind              `json:"kind"`
-	Method   string            `json:"method"`
-	Path     string            `json:"path"`
-	Headers  map[string]string `json:"headers,omitempty"`
-	Body     json.RawMessage   `json:"body,omitempty"`
-	Status   int               `json:"status"`
-	RespBody json.RawMessage   `json:"resp_body,omitempty"`
+	Seq     int               `json:"seq"`
+	Kind    Kind              `json:"kind"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    json.RawMessage   `json:"body,omitempty"`
+	// BodyEncoding says Body is a JSON string standing for a request body
+	// that is not JSON: "text" or "base64". Empty: Body is the body.
+	BodyEncoding string          `json:"body_encoding,omitempty"`
+	Status       int             `json:"status"`
+	RespBody     json.RawMessage `json:"resp_body,omitempty"`
+}
+
+// Payload is the request body as the sender sends it.
+func (e Entry) Payload() []byte {
+	if e.BodyEncoding == "" {
+		return e.Body
+	}
+	var s string
+	json.Unmarshal(e.Body, &s)
+	if e.BodyEncoding == "base64" {
+		b, _ := base64.StdEncoding.DecodeString(s)
+		return b
+	}
+	return []byte(s)
+}
+
+// setBody keeps a JSON body as it is and any other one in an encoding that
+// gives back the same bytes.
+func (e *Entry) setBody(b []byte) {
+	switch {
+	case len(b) == 0 || json.Valid(b):
+		e.Body = asJSON(b)
+	case utf8.Valid(b):
+		e.BodyEncoding = "text"
+		e.Body, _ = json.Marshal(string(b))
+	default:
+		e.BodyEncoding = "base64"
+		e.Body, _ = json.Marshal(base64.StdEncoding.EncodeToString(b))
+	}
 }
 
 // DefaultKeyHeader is the idempotency header most APIs use.
@@ -89,7 +124,29 @@ func Write(path string, entries []Entry) error {
 		buf.Write(b)
 		buf.WriteByte('\n')
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o644)
+	return WritePrivate(path, buf.Bytes(), 0o600)
+}
+
+// WritePrivate replaces path with a new file of the given owner-only mode:
+// recorded requests carry credentials, and writing over an existing file
+// would keep its mode.
+func WritePrivate(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".stutter-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // Recorder is a reverse proxy that forwards to an upstream service and logs
@@ -97,35 +154,69 @@ func Write(path string, entries []Entry) error {
 type Recorder struct {
 	proxy         *httputil.ReverseProxy
 	webhookPrefix string
-	keep          []string
+	drop          map[string]bool
 	mu            sync.Mutex
 	entries       []Entry
 }
 
-// NewRecorder proxies to upstream. Only Content-Type and the named
-// idempotency header are kept; credentials and signatures are never recorded
-// (stutter re-signs webhooks at send time when configured to).
-func NewRecorder(upstream *url.URL, webhookPrefix, keyHeader string) *Recorder {
-	return &Recorder{proxy: httputil.NewSingleHostReverseProxy(upstream), webhookPrefix: webhookPrefix,
-		keep: []string{"Content-Type", keyHeader}}
+// transportHeaders describe one connection or one signing moment, not the
+// request. The replayer makes its own, and signs Stripe deliveries when it
+// sends them.
+var transportHeaders = []string{
+	"Accept-Encoding", "Connection", "Content-Length", "Expect", "Host", "Keep-Alive",
+	"Proxy-Authenticate", "Proxy-Authorization", "Proxy-Connection", "Stripe-Signature",
+	"Te", "Trailer", "Transfer-Encoding", "Upgrade",
+}
+
+// NewRecorder proxies to upstream and keeps each request's headers, apart
+// from the transport ones and those named in drop: values the config supplies
+// at replay time, which then never reach the trace file.
+func NewRecorder(upstream *url.URL, webhookPrefix string, drop ...string) *Recorder {
+	d := map[string]bool{}
+	for _, h := range append(drop, transportHeaders...) {
+		d[http.CanonicalHeaderKey(h)] = true
+	}
+	return &Recorder{proxy: httputil.NewSingleHostReverseProxy(upstream), webhookPrefix: webhookPrefix, drop: d}
+}
+
+// keep picks the headers to record from a request.
+func (r *Recorder) keep(h http.Header) map[string]string {
+	hop := map[string]bool{}
+	for _, v := range h.Values("Connection") {
+		for _, name := range strings.Split(v, ",") {
+			hop[http.CanonicalHeaderKey(strings.TrimSpace(name))] = true
+		}
+	}
+	out := map[string]string{}
+	for name, vals := range h {
+		if r.drop[name] || hop[name] {
+			continue
+		}
+		sep := ", "
+		if name == "Cookie" {
+			sep = "; "
+		}
+		if v := strings.Join(vals, sep); v != "" {
+			out[name] = v
+		}
+	}
+	return out
 }
 
 func (r *Recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	body, _ := io.ReadAll(req.Body)
 	req.Body = io.NopCloser(bytes.NewReader(body))
+	headers := r.keep(req.Header)
+	// An uncompressed response, so the ids in it can be read.
+	req.Header.Del("Accept-Encoding")
 	rec := &capture{ResponseWriter: w, status: 200}
 	r.proxy.ServeHTTP(rec, req)
 
-	e := Entry{Kind: API, Method: req.Method, Path: req.URL.RequestURI(), Headers: map[string]string{}, Status: rec.status}
+	e := Entry{Kind: API, Method: req.Method, Path: req.URL.RequestURI(), Headers: headers, Status: rec.status}
 	if r.webhookPrefix != "" && strings.HasPrefix(req.URL.Path, r.webhookPrefix) {
 		e.Kind = Webhook
 	}
-	for _, h := range r.keep {
-		if v := req.Header.Get(h); v != "" {
-			e.Headers[h] = v
-		}
-	}
-	e.Body = asJSON(body)
+	e.setBody(body)
 	e.RespBody = asJSON(rec.buf.Bytes())
 	r.mu.Lock()
 	e.Seq = len(r.entries)

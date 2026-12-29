@@ -36,6 +36,9 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
 BUG = os.environ.get("BUG", "")
+# "inventory" swaps the support tools for the ones in inventory.py; the HTTP
+# layer, the graph and the checkpointer stay the same.
+INVENTORY = os.environ.get("MINIAGENT_ENV") == "inventory"
 VARIANTS = {
     "",
     "approval-no-claim",  # approval checked with SELECT, then acted on: double-click refunds twice
@@ -43,7 +46,16 @@ VARIANTS = {
     "claim-before-refund",  # approval claimed in one commit, refund in the next: a crash loses it
     "note-keyed-on-tool-call",  # note deduped on tool_call_id, which a re-run model call changes
     "write-before-interrupt",  # a row written before interrupt() is written again on every resume
+    "receipt-after-refund",  # the refund email is queued in a later commit: a crash loses it
+    "refund-order-total",  # the order's total is refunded, not the approved amount
+    "done-before-run",  # a message is marked done before its run: a crash drops it
+    "reject-ignored",  # a rejected refund is made anyway
+    "reject-not-recorded",  # a rejection leaves the approval pending
 }
+if INVENTORY:
+    import inventory
+
+    VARIANTS = {""} | inventory.VARIANTS
 if BUG not in VARIANTS:
     raise SystemExit(f"unknown BUG={BUG!r}")
 
@@ -110,7 +122,9 @@ def issue_refund(order_id: int, amount_cents: int, config: RunnableConfig) -> st
                 )
     decision = interrupt({"action": "issue_refund", "order_id": order_id, "amount_cents": amount_cents})
     with pool.connection() as c:
-        if decision != "approve":
+        if decision != "approve" and BUG == "reject-not-recorded":
+            return json.dumps({"refunded": False, "reason": "rejected"})
+        if decision != "approve" and BUG != "reject-ignored":
             c.execute(
                 "UPDATE approvals SET status = 'rejected' WHERE thread_id = %s AND order_number = %s AND status = 'pending'",
                 (thread, order_id),
@@ -142,6 +156,8 @@ def issue_refund(order_id: int, amount_cents: int, config: RunnableConfig) -> st
                 c.execute("INSERT INTO refunds (approval_id, order_number, amount_cents) VALUES (%s, %s, %s)", (claimed["id"], order_id, amount_cents))
                 c.execute("INSERT INTO outbox (kind, order_number) VALUES ('refund_email', %s)", (order_id,))
             return json.dumps({"refunded": True})
+        if BUG == "refund-order-total":
+            amount_cents = one(c, "SELECT total_cents FROM orders WHERE number = %s", order_id)["total_cents"]
         # Correct: claim and act in one transaction. Only the attempt whose
         # UPDATE moves the row out of 'pending' refunds, and a crash either
         # loses both or keeps both.
@@ -154,22 +170,52 @@ def issue_refund(order_id: int, amount_cents: int, config: RunnableConfig) -> st
             if not claimed:
                 return json.dumps({"refunded": False, "reason": "already handled"})
             c.execute("INSERT INTO refunds (approval_id, order_number, amount_cents) VALUES (%s, %s, %s)", (claimed["id"], order_id, amount_cents))
+            if BUG != "receipt-after-refund":
+                c.execute("INSERT INTO outbox (kind, order_number) VALUES ('refund_email', %s)", (order_id,))
+        if BUG == "receipt-after-refund":
             c.execute("INSERT INTO outbox (kind, order_number) VALUES ('refund_email', %s)", (order_id,))
         return json.dumps({"refunded": True})
 
 
 TOOLS = [lookup_order, add_order_note, issue_refund]
-model = ChatOpenAI(
-    model="gpt-4o-mini",
-    base_url=os.environ.get("OPENAI_BASE_URL"),
-    api_key=os.environ.get("OPENAI_API_KEY", "sk-unused"),
-    temperature=0,
-    max_retries=0,
-).bind_tools(TOOLS)
+SYSTEM = "You are a support agent for a small shop."
+if INVENTORY:
+    TOOLS = inventory.tools(pool, BUG)
+    SYSTEM = "You ship orders from a small shop's warehouse."
+# Opt-in: naming a Claude model talks to the Anthropic Messages API instead
+# (ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY).
+CLAUDE = os.environ.get("MINIAGENT_CLAUDE_MODEL")
+
+if CLAUDE:
+    from langchain_anthropic import ChatAnthropic
+
+    # A real model has to be told what the scripted one takes for granted.
+    SYSTEM += (
+        " Carry out requests with the tools, without asking for confirmation. ship_order asks a human"
+        " for approval itself. Check the stock first, then ship every item in one call."
+    ) if INVENTORY else (
+        " Carry out requests with the tools, without asking for confirmation."
+        " issue_refund asks a human for approval itself. Look the order up before refunding it,"
+        " and refund the order's total unless an amount is given."
+    )
+    model = ChatAnthropic(
+        model=CLAUDE,
+        max_tokens=2048,
+        max_retries=0,
+        streaming=os.environ.get("MINIAGENT_CLAUDE_STREAM") == "1",
+    ).bind_tools(TOOLS)
+else:
+    model = ChatOpenAI(
+        model="gpt-4o-mini",
+        base_url=os.environ.get("OPENAI_BASE_URL"),
+        api_key=os.environ.get("OPENAI_API_KEY", "sk-unused"),
+        temperature=0,
+        max_retries=0,
+    ).bind_tools(TOOLS)
 
 
 def agent(state: MessagesState):
-    return {"messages": [model.invoke([("system", "You are a support agent for a small shop.")] + state["messages"])]}
+    return {"messages": [model.invoke([("system", SYSTEM)] + state["messages"])]}
 
 
 builder = StateGraph(MessagesState)
@@ -210,7 +256,8 @@ def view(thread_id):
     st = graph.get_state({"configurable": {"thread_id": thread_id}})
     msgs = st.values.get("messages", []) if st.values else []
     last = msgs[-1].content if msgs else ""
-    out = {"thread_id": thread_id, "reply": last if isinstance(last, str) else json.dumps(last)}
+    # Claude replies are lists of blocks; their text is the reply.
+    out = {"thread_id": thread_id, "reply": last if isinstance(last, str) else str(msgs[-1].text)}
     if st.interrupts:
         out["status"] = "awaiting_approval"
         out["approval"] = st.interrupts[0].value
@@ -247,6 +294,9 @@ def chat(req: Chat):
         if not one(c, "SELECT pg_try_advisory_lock(%s) AS ok", lock_key(req.message_id))["ok"]:
             return JSONResponse({"error": "in progress"}, status_code=409)
         try:
+            if claimed and BUG == "done-before-run":
+                stub = {"thread_id": req.thread_id, "reply": "", "status": "done"}
+                c.execute("UPDATE chat_requests SET status = 'done', response = %s WHERE message_id = %s", (json.dumps(stub), req.message_id))
             if not claimed:
                 row = one(c, "SELECT status, response FROM chat_requests WHERE message_id = %s", req.message_id)
                 if row["status"] == "done":
@@ -289,6 +339,8 @@ def migrate():
             "(1001, 'ada@example.test', 4200, 'delivered'), (1002, 'grace@example.test', 1999, 'shipped'), "
             "(1003, 'linus@example.test', 8800, 'delivered') ON CONFLICT DO NOTHING"
         )
+        if INVENTORY:
+            c.execute(inventory.schema())
 
 
 if __name__ == "__main__":
