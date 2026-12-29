@@ -1,41 +1,12 @@
-# LLM Agent & API Fault-Injection Engine
+# stutter: LLM Agent & API Fault-Injection Engine
 
-stutter finds retry bugs in HTTP services backed by PostgreSQL: double charges, webhooks applied twice or out of order, and work lost when a process dies between two commits. Its [agent mode](docs/agents.md) does the same for LLM agent apps: a refund issued twice because an approval was double-clicked, or never because the process died after the approval.
+stutter finds retry bugs in HTTP services that use PostgreSQL: double charges, webhooks applied twice or out of order, and work lost when a process dies halfway. It records real requests, sends them again with faults, and reports every fault that leaves the database different from a run without faults. You write no assertions.
 
-The rule it checks: **a request that was retried, redelivered or reordered must leave the database exactly as if nothing had gone wrong.**
+It also tests LLM agent apps, for example for a refund issued twice because an approval was double-clicked ([agent mode](docs/agents.md)).
 
-## Approach
+## What it has found
 
-stutter records a service's traffic, replays it on fresh copies of the database while injecting the faults that real networks and deploys produce, and compares each faulted run with a fault-free replay of the same trace. You don't write assertions: any fault that changes the final data is a finding. Each finding is shrunk to a minimal reproduction, written out as a curl script unless it needs a crash or a held commit.
-
-To force the timing that matters, a proxy on the PostgreSQL wire protocol holds back a commit acknowledgement so the service can be killed right there, and a lock barrier sends a duplicate request while the first is still inside its transaction.
-
-## Results
-
-- **HTTP services, blind.** A fixed Stripe webhook workload ran on 3 open-source apps, chosen by a search and pass/fail criteria frozen beforehand. stutter found 7 distinct root causes in 2 of them; the third was clean. [Details](#blind-hunts).
-- **Agent apps, blind, with a scripted model.** Of 3 LangGraph apps chosen the same way, stutter found 4 distinct root causes in 2 (2 under a [stricter reading](docs/evidence/agent-results.md#the-claim)); the third was not run. No real LLM was in the loop. [Details](#agent-mode-llm-agents-with-tools).
-- **Seeded benchmark.** On a simulated payments API, stutter found all 7 bugs its method can detect, with 0 false alarms in 442 fired runs of the correct variant. [Details](#benchmark-minipay).
-
-Several findings are reported upstream; [the table below](#found-in-the-wild) has the current status of each report. What stutter cannot catch is under [Limitations](#limitations).
-
-## Reproduce
-
-Requires Go 1.25+ and [uv](https://docs.astral.sh/uv/). No Docker: PostgreSQL 16 runs as a project-local cluster.
-
-```bash
-make demo        # the seeded benchmark: starts PostgreSQL, builds, writes results/ (about 3 min)
-make test        # unit and integration tests
-make agent-bench # agent mode: every miniagent variant (about 27 min; needs jq)
-./scripts/fetch-targets.sh && make hunt   # every real HTTP target below (about 70 min; needs node, pnpm)
-```
-
-The `demo` and `agent-bench` times are from a 10-core Apple Silicon Mac. To run stutter on your own service, see [Quick start](#quick-start).
-
-## What it found in real code
-
-### Found in the wild
-
-Every defect I've reported upstream from a stutter finding, one row per report. Each project's write-up has the full analysis, and [docs/findings-log.md](docs/findings-log.md) lists every target I've hunted or read, including the ones where nothing turned up.
+Reports sent to other projects. As of 2026-12-29, a maintainer is working on one of them and none is fixed. A script updates this table from GitHub every day ([what the status words mean](docs/upstream.md#status-words-in-the-readme-table)).
 
 <!-- bugs:start -->
 | Project | Bug | Link | Filed | Status | Last activity |
@@ -45,139 +16,108 @@ Every defect I've reported upstream from a stutter finding, one row per report. 
 | [getpaykit/paykit](docs/targets/paykit.md) | A delayed or retried subscription event overwrites newer state, and a stale event about an old subscription ends the current one | [#222](https://github.com/getpaykit/paykit/issues/222) | 2026-12-16 | Awaiting response | none yet |
 | [getpaykit/paykit](docs/targets/paykit.md) | If the app dies after claiming a webhook, an automatic retry within 5 minutes is answered 200 as a duplicate and the event is never applied | [#223](https://github.com/getpaykit/paykit/issues/223) | 2026-12-16 | Awaiting response | none yet |
 | [boxyhq/saas-starter-kit](docs/targets/boxyhq.md) | Out-of-order Stripe webhooks bring back deleted subscriptions, and the billing page shows the plan as current | [#2590](https://github.com/boxyhq/saas-starter-kit/issues/2590) | 2026-12-16 | Community comment | 2026-12-19 (1 comment) |
-| [wasp-lang/open-saas](docs/targets/open-saas.md) | Paid credits are never granted if the server dies (a deploy, for example) between recording the webhook event and granting the credits | [#796](https://github.com/wasp-lang/open-saas/issues/796) | 2026-12-16 | Fix in progress | 2026-12-24 (4 comments) |
+| [wasp-lang/open-saas](docs/targets/open-saas.md) | Paid credits are never granted if the server dies (a deploy, for example) between recording the webhook event and granting the credits | [#796](https://github.com/wasp-lang/open-saas/issues/796) | 2026-12-16 | Maintainer replied | 2026-12-29 (5 comments) |
 <!-- bugs:end -->
 
-Status is read from GitHub every day by [scripts/bugstable](scripts/bugstable) from [findings/bugs.json](findings/bugs.json). GitHub doesn't show whether a maintainer has read an issue, so "Awaiting response" only means no one but me has commented, labeled or linked a PR yet. "Maintainer replied" counts only comments from the project's owners, members or collaborators. Comments from anyone else show as "Community comment", and bots never count.
+On 2026-12-29 a wasp maintainer [took over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548) for open-saas #796.
 
-Found but not reported by me:
-- **better-auth:** two more of its four causes were already reported by others ([#12255](https://github.com/better-auth/better-auth/issues/12255), [#10534](https://github.com/better-auth/better-auth/issues/10534)).
-- **nextjs/saas-starter:** the ordering bug is already fixed by another contributor's open PR [#300](https://github.com/nextjs/saas-starter/pull/300).
+Found and not reported:
 
-To try the recorded runs yourself, [Break the webhook](https://leo-zh9.github.io/llm-agent-api-fault-injection/) lets you reorder, redeliver or crash the events and shows the database stutter got back for each one.
+- [nextjs/saas-starter](docs/targets/saas-starter.md): out-of-order webhooks cancel paying teams or bring back canceled ones. Another contributor's open [PR #300](https://github.com/nextjs/saas-starter/pull/300) already covers it.
+- Two agent apps, [Forge](docs/targets/forge.md) and [paid-media-agent](docs/targets/paid-media-agent.md): after a crash, an approved action never runs, a run is duplicated or a receipt is lost.
 
-### Blind hunts
+**Blind tests.** A fixed search and fixed rules picked the apps, and results were committed before their code was read to explain them. On three web apps, stutter found 7 root causes in two of them (4 of the 7 are in a library, `@better-auth/stripe`) and none in the third. On three agent apps, it found 4 root causes in two of them (2 under a stricter reading) and could not run the third. [All results](docs/results.md).
 
-The targets were picked by a fixed GitHub search and pass/fail criteria, both frozen in commit [`c7ee40d`](https://github.com/Leo-Zh9/llm-agent-api-fault-injection/blob/c7ee40d/docs/evidence/blind-protocol.md) before any target was chosen. A screener judged the [search results](docs/evidence/blind-screen.md) in star order and published pass or fail only. The hunter got a repository name and a pinned commit, configured it from its docs and schema, ran the frozen Stripe workload, and pushed the results before reading any handler code. 29 repositories were judged and 3 passed. Full results, deviations and the claim: [docs/evidence/blind-results.md](docs/evidence/blind-results.md).
-
-| Target | Result |
-|---|---|
-| [talivia-group/talivia](docs/targets/talivia.md) | Clean. 0 of 109 single faults changed the final state, including all 23 reorder pairs. |
-| [getpaykit/paykit](docs/targets/paykit.md) | 3 root causes. Late events overwrite newer state, an event about an old subscription ends the new one, and a crash between two commits drops the event while redeliveries get 200. 29 failing schedules. |
-| [kriasoft/react-starter-kit](docs/targets/react-starter-kit.md) | 4 root causes, all in its dependency `@better-auth/stripe` 1.7.4. Canceled subscriptions come back, early events are dropped with 200, and one subscription's row is rewritten by another's event. 15 failing reorders. A later, non-blind run on 1.7.25, the latest release, gives the same 15. |
-
-Against a fixed Stripe webhook workload (sha256 bc121c1f), used unmodified, stutter ran on 3 open-source apps screened this way. It found 7 distinct root causes. 1 app was clean, 0 were not reached and 0 were not run.
-
-### Before the freeze
-
-These were not blind.
-
-| Target | Result |
-|---|---|
-| [stripe/sync-engine](docs/targets/sync-engine.md), before and after PR #177 | Case study, found by searching merged fixes. The commit before the fix fails 13 of 23 reorders. The fix is clean on all 87 single faults. |
-| [nextjs/saas-starter](docs/targets/saas-starter.md) (16k stars), unmodified | Found from reading the code first. Out-of-order Stripe webhooks reactivate canceled teams, cancel teams that are paying, or point a team at its old plan. 7 failing reorders, 3 effects, every one reproduced 10/10 by curl. |
-| [boxyhq/saas-starter-kit](docs/targets/boxyhq.md) (5k stars), unmodified | Found from reading the code first. Out-of-order webhooks recreate canceled subscriptions as active, and turn a trial that ended unpaid into an active subscription. 11 failing reorders, 3 effects, every one reproduced 10/10 by curl. |
-| [Formance Ledger v2.4.18](docs/targets/formance.md), unmodified release binary | Clean: 0 of 129 single faults (lost, concurrent, crash) and 0 of 286 more schedules changed the final state. |
-| Formance with one defense removed (4 builds) | Every removed defense is caught by the fault its design predicts. Dropping only the in-code lookup is masked by the unique index, as designed. |
-
-Both starters' root cause is a webhook handler that applies every subscription event unconditionally, while Stripe documents that delivery order is not guaranteed. stutter confirmed the hypotheses, enumerated every pair, minimized them and produced the reproductions. Where each one stands upstream is in the table above.
-
-```
-$ ./bin/stutter hunt -config targets/saas-starter/stutter.json
-...
-#7 webhook customer.subscription.deleted evt_0007 customer=cus_team2 id=sub_two_a status=canceled
-#9 webhook customer.subscription.updated evt_0009 customer=cus_team2 id=sub_two_b status=active
-fault reorder(#7,#9)
-
-+ teams x1 {"name":"Team 2",...,"stripe_subscription_id":null,"subscription_status":"canceled"}
-- teams x1 {"name":"Team 2",...,"stripe_subscription_id":"sub_two_b","subscription_status":"active"}
-```
-
-In this finding, Team 2 canceled one subscription and started another. When the old subscription's `deleted` event arrives late, the paying team is marked canceled.
-
-## Agent mode: LLM agents with tools
-
-An agent app is a service like any other, except that its side effects are made by tools the model chooses to call, and its runs are resumed from checkpoints. LangGraph re-runs a node from its start when a run resumes after an approval or a crash, and by default writes each step's checkpoint in the background while the next step runs. Whether a tool then acts twice, or never, is up to the app's own code. [docs/agents.md](docs/agents.md) explains the mode.
-
-- **A scripted model, no API key.** An OpenAI-compatible stub answers every model call from a per-target script, as a pure function of the conversation. A node LangGraph re-runs gets the same tool call, with fresh tool-call ids as a real model would mint.
-- **Approvals as retries.** A double-clicked or retried approval of a pending `interrupt()` is faulted like a duplicated payment, but only when the retry would answer the same approval, never the next one.
-- **Duplicates parked at a commit.** Opt-in `concurrent(#n@commitK)` holds the first attempt's K-th commit and sends the duplicate meanwhile. That is the only window an async app gives, since it switches requests only at awaits; the lock barrier cannot get there ([faults.md](docs/faults.md#holding-at-a-commit)).
-- **Crashes at checkpoint commits.** The same wire-proxy crash points now land between a tool's commit and the checkpoint that records it. Each crash fault runs twice; disagreement is reported as nondetermined, never as a finding.
-
-On [miniagent](targets/miniagent/README.md), a FastAPI + LangGraph 1.2 + PostgresSaver app with one seeded defect per variant, the correct variant fails 0 of 73 single faults, and every defect is found by the fault its design predicts: the double-clicked approval only by `concurrent` (shrunk to two requests, curl repro 10 of 10), the refund that is never issued only by a crash between two commits. One defect that depends on LangGraph's async checkpoint race reproduces only 4 of 10 times, and stutter reports it that way. Results: [results/agents.md](results/agents.md).
-
-**Blind hunt.** A protocol for real open-source agent apps ([agent-protocol.md](docs/evidence/agent-protocol.md)) was frozen and pushed in `2bb512e` before any search. The frozen search returned 235 LangGraph repositories; a mechanical pre-filter kept the 41 that depend on a PostgreSQL checkpointer ([agent-prefilter.md](docs/evidence/agent-prefilter.md)); a screener reading code through the GitHub API passed 3 ([agent-screen.md](docs/evidence/agent-screen.md)), with its reasons held back under a published sha256 until every hunt was pushed. stutter found 4 distinct root causes in 2 of them: in [Forge](docs/targets/forge.md) and [paid-media-agent](docs/targets/paid-media-agent.md), an approval retried after a crash is accepted or refused but the approved tool call never runs, and each app has one more defect that duplicates a run or loses a receipt. The third, deer-flow, was not run: its table-writing tool is offered only to browser login sessions. Results and the exact claim: [agent-results.md](docs/evidence/agent-results.md). `concurrent` never fired on either app. A re-run after the blind phase with held commits did fire. On Forge it showed that a retry sent while the first run is in flight starts a second run, the same root cause the crash showed. On paid-media-agent it showed that sync database calls keep any duplicate out of the approval's critical window in one worker. The count of root causes is unchanged.
+To replay recorded runs in a browser, open [Break the webhook](https://leo-zh9.github.io/llm-agent-api-fault-injection/).
 
 ## Quick start
 
-To point stutter at your own service, install Go 1.25+ and [uv](https://docs.astral.sh/uv/), run `make pg build`, describe the service in a `stutter.json` ([docs/usage.md](docs/usage.md)), then run `stutter record` and `stutter hunt`. To run it on every push, there is a GitHub Action: [docs/ci.md](docs/ci.md).
+You need macOS or Linux, Go 1.25+, [uv](https://docs.astral.sh/uv/), make and git. No Docker: PostgreSQL 16 is installed inside the project folder.
 
-On systems without unix sockets, export `STUTTER_PGHOST=127.0.0.1` before starting a fresh project-local cluster and running stutter. The database and wire proxy then use loopback TCP. Keep the default socket transport for large hunts: TCP can exhaust ephemeral ports when services open many short-lived connections.
+```bash
+git clone https://github.com/Leo-Zh9/llm-agent-api-fault-injection stutter
+cd stutter
+make demo
+```
+
+This runs stutter on minipay, a small simulated payments API with one planted bug per variant. It takes about 3 minutes, prints the report and writes it to `.demo-results/`.
+
+To see one bug as a minimal reproduction:
+
+```bash
+make explore BUG=key-after-commit    # make reports an error: stutter exits 1 when it finds a bug
+make stop                            # stops PostgreSQL
+```
+
+## Use it on your own service
+
+Your service must keep its state in PostgreSQL, read the database address from the environment or its command line, listen on the address it is given, and answer a health path with a status below 500.
+
+**1. Get a database.** In the stutter folder, run `make pg build`. It prints an `export STUTTER_DATABASE_URL=...` line. You can also point that variable at any PostgreSQL 15+ server without TLS that you can safely throw away.
+
+**2. Describe your service** in a `stutter.json` in your project:
+
+```json
+{
+  "name": "myapp",
+  "start": ["node", "server.js", "--port", "{PORT}"],
+  "env": ["DATABASE_URL={DATABASE_URL}"],
+  "health": "/healthz",
+  "prepare": {"migrate_cmd": ["npm", "run", "migrate"], "migrate_env": ["DATABASE_URL={DATABASE_URL}"]},
+  "webhooks": {"prefix": "/api/webhooks/stripe", "signing": "stripe", "secret": "whsec_test_only", "retry": "non-2xx"},
+  "trace": "trace.jsonl"
+}
+```
+
+**3. Record, then hunt.** Run these in your project. The workload is any command that sends requests to your service, such as your API tests. stutter replaces `{proxy}` with the address to send them to.
+
+```bash
+export STUTTER_DATABASE_URL='...'    # from step 1
+/path/to/stutter/bin/stutter record -config stutter.json -- ./your-workload --base-url {proxy}
+/path/to/stutter/bin/stutter hunt -config stutter.json
+```
+
+The report goes to `hunt/REPORT.md` next to `stutter.json`. Each finding gets a folder with a `repro.sh`. It reproduces the bug with curl, except for bugs that need a crash, which only stutter can replay.
+
+stutter only retries webhooks and requests that carry an `Idempotency-Key` header. Record with test credentials, because the trace keeps request headers. Your service runs as your user.
+
+All settings: [docs/usage.md](docs/usage.md). To run it on every push, use the [GitHub Action](docs/ci.md).
 
 ## How it works
 
-1. **Record.** A reverse proxy writes every request and response to a JSONL trace.
-2. **Reset.** Each replay runs on its own clone of a template database, with its own copy of the service.
-3. **Replay with faults.** The replayer acts as a well-behaved client or webhook provider: the same body and the same `Idempotency-Key` on every attempt, unkeyed API calls never retried, and Stripe-style redelivery of webhooks.
-4. **Compare.** The final database is snapshotted and compared with the fault-free run. Ids, sequence values and timestamps the database generated are factored out using the catalog. For services that mint integer ids in their own SQL, a second fault-free run with shifted sequences is used to infer them.
-5. **Shrink.** Delta debugging reduces a failure until removing any single request or fault makes it pass.
+1. **Record.** A proxy writes every request and response to a trace file.
+2. **Replay.** Each run gets a fresh copy of the database and a fresh service process.
+3. **Inject one fault.**
 
-| Fault | What happens |
-|---|---|
-| `lost(#n)` | The request completes on the server; the client never sees the response and retries |
-| `concurrent(#n)` | A duplicate arrives while the first attempt is inside its transaction, forced into the race window by a lock barrier |
-| `reorder(#a,#b)` | Two webhooks about the same object arrive swapped |
-| `crash(#n@commitK)` | A PostgreSQL wire-protocol proxy holds back the K-th commit acknowledgement of request n; stutter kills the service, restarts it, and the client retries |
+   | Fault | What happens |
+   |---|---|
+   | lost | The service handles the request, the response is lost, and the sender retries |
+   | concurrent | A duplicate arrives while the first request is still in progress |
+   | reorder | Two webhooks about the same object arrive in the other order |
+   | crash | The service is killed right after a database commit, restarted, and the request is retried |
 
-Details: [faults and crash points](docs/faults.md), [the oracle and id inference](docs/oracle.md), [shrinking](docs/shrinking.md), [guarantees and tests](docs/guarantees.md), [prior art](docs/prior-art.md).
+4. **Compare.** The final database is compared with the run without faults. Ids and timestamps that differ from run to run are ignored.
+5. **Shrink.** Requests are removed until removing any other one would make the failure go away.
 
-## Benchmark: minipay
+Details: [faults](docs/faults.md), [database comparison](docs/oracle.md), [shrinking](docs/shrinking.md).
 
-minipay ([targets/minipay](targets/minipay)) is a **simulated** payments API with one seeded bug per variant, each drawn from a documented real-world mistake. The trace is 74 requests from a synthetic workload. Every variant faces the same 242 single faults, including 89 crash points, and the correct variant also faces 200 random multi-fault schedules. Numbers are from [results/results.json](results/results.json).
+## Limits
 
-| Variant | Bug | lost | concurrent | reorder | crash |
-|---|---|---|---|---|---|
-| correct | none | 0 / 74 | 0 / 74 | 0 / 5 | 0 / 89 |
-| key-ignored | idempotency key never checked | 41 / 74 | 41 / 74 | 0 / 5 | 40 / 89 |
-| key-after-commit | key saved in a second transaction | 0 / 74 | 40 / 73 | 0 / 5 | 40 / 89 |
-| webhook-no-dedupe | no event log | 5 / 74 | 5 / 74 | 0 / 5 | 5 / 89 |
-| webhook-stale-overwrite | status event ignores event time | 0 / 74 | 0 / 74 | 5 / 5 | 0 / 89 |
-| webhook-check-then-insert | dedupe is SELECT then INSERT | 0 / 74 | 20 / 74 | 0 / 5 | 0 / 89 |
-| outbox-after-commit | receipt queued after the charge commits | 0 / 74 | 0 / 74 | 0 / 5 | 40 / 89 |
-| phases-no-recovery | multi-phase payout retried from the top | 0 / 74 | 2 / 74 | 0 / 5 | 8 / 89 |
-| key-unscoped (control) | key not bound to the body | 0 / 74 | 0 / 74 | 0 / 5 | 0 / 89 |
+- PostgreSQL and HTTP only.
+- A bug that shows up with no fault at all is invisible, because both runs have it. Agent mode can also check [expected state](docs/agents.md#state-checks).
+- Crashes happen only right after commits.
+- A service that rejects duplicates from memory or Redis, before it reaches PostgreSQL, cannot be forced into a race.
+- Timestamps are not compared.
 
-Each cell shows schedules that changed the final state out of schedules that fired.
+## More
 
-- **Detection.** All 7 in-model bugs (every variant except the control) are found, with 0 false alarms in 442 fired runs on the correct variant. Each shrinks to 3 to 5 elements, verified 1-minimal by brute force.
-- **Crash points find what retries can't.** `outbox-after-commit` survives every lost and concurrent fault, because the retry replays a stored response. Only a crash between its two commits shows the lost receipt.
-- **The lock barrier matters.** With the barrier, the two race bugs triggered 100 of 100 times. Without it, both attempts sent back to back from two goroutines triggered them 1 to 24 times in 100 across runs ([results/runs](results/runs)).
-- **The control marks the method's limit.** A key reused with a different body is wrong with or without faults, so a differential oracle cannot see it.
-- **Speed.** 31.0 replays per second on 8 lanes, median replay 63 ms, on a 10-core Apple Silicon Mac. The full benchmark takes about 150 s.
+- [Results in detail](docs/results.md), including the simulated benchmarks
+- [Reports filed and their next steps](docs/upstream.md)
+- [Every other app read or hunted](docs/findings-log.md)
+- [Unattended hunting on GitHub Actions](docs/unattended.md)
+- [Tests behind each guarantee](docs/guarantees.md) and [related work](docs/prior-art.md)
 
-## Limitations
-
-- **PostgreSQL and HTTP only.** Services that answer a duplicate before touching PostgreSQL (in-memory or Redis idempotency stores) cannot fill the barrier.
-- **Crashes are placed only after commits.** Writes inside functions called from `SELECT`, `COMMIT AND CHAIN`, and commits inside procedures are not crash points.
-- **The oracle is sound, not complete.** Equivalent states always compare equal, which is why false alarms stay at zero. A bug that only re-pairs rows referencing two parents can collide, a JSON path that mixes id and non-id values is dropped, and timestamps are ignored.
-- **Concurrency is held at the first write.** A race between a multi-phase handler's later transactions is hit only some of the time, and stutter reports it as such.
-
-## Repository layout
-
-```
-cmd/stutter        CLI: record, explore, hunt, check, bench
-internal/agentstub scripted OpenAI-compatible model for agent mode
-internal/config    stutter.json, template preparation, sequence bands
-internal/trace     trace format, recording proxy
-internal/replay    client rules, faults, lock barrier, crash restarts, id mapping
-internal/pgproxy   wire-protocol proxy that sees and holds back commit acks
-internal/oracle    catalog snapshot, id inference, canonical form, diff
-internal/explore   schedules, lanes, baselines, crash enumeration, shrink driver
-internal/hunt      every single fault, findings, curl repro scripts
-internal/shrink    ddmin
-internal/bench     minipay measurement suite, writes results/
-targets/           minipay, miniagent, the real targets above, Formance's mutants, the Stripe workload
-```
+The code is in `cmd/stutter` (command line) and `internal/` (engine). Test services and hunted apps are set up in `targets/`.
 
 ## License
 

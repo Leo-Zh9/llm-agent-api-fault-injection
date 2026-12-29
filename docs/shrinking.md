@@ -18,6 +18,6 @@ The bench re-checks this by brute force for every bug, removing each element in 
 
 ## Measured
 
-On minipay, each variant's failing 75-element schedule (74 requests and 1 fault) shrank to 3 to 5 elements in 2 to 17 s on 8 lanes ([results/results.json](../results/results.json)). On the real targets every finding also shrank to a 1-minimal schedule, with one exception noted in [formance.md](targets/formance.md).
+On minipay, each variant's failing 75-element schedule (74 requests and 1 fault) shrank to 3 to 5 elements ([results/results.json](../results/results.json)). In the committed hunts, each finding records whether it was checked to be 1-minimal (`one_minimal_verified` in `results.json`). Four were not: one each in a paid-media-agent re-run, a Formance mutant and two miniagent variants.
 
 Two kinds of case are slow. One is `webhook-check-then-insert`: its candidates carry a `concurrent` fault, so each runs 3 times, and 44 candidates could not fire because a request they depend on had been dropped. The other is the crash variants: every crash candidate restarts the service.

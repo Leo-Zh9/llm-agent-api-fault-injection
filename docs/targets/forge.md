@@ -1,5 +1,10 @@
 # nihalashetty/Forge (agent blind target)
 
+Blind test: stutter found 2 root causes. After a crash, a retried request starts a second run, and a retried approval is refused so the approved action never happens.
+
+**Status (2026-12-29):** not reported. Tested at the pinned commit only.
+
+
 | | |
 |---|---|
 | Repo | [nihalashetty/Forge](https://github.com/nihalashetty/Forge) |
@@ -66,7 +71,7 @@ Resume requests are also excluded from the idempotency key (`body.resume is None
 
 ## Issue drafts
 
-Not filed. This project does not file upstream.
+Not filed.
 
 > **Retry with the same Idempotency-Key after a crash starts a second run**
 >

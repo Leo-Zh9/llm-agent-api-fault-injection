@@ -1,5 +1,8 @@
 # talivia-group/talivia, blind result: clean
 
+Blind test: stutter found nothing. 109 single faults, 0 changed the final state.
+
+
 | | |
 |---|---|
 | Repo | [talivia-group/talivia](https://github.com/talivia-group/talivia), default branch `main` |
@@ -110,23 +113,23 @@ account for the clean result.
 
 - **Event dedupe handles lost, concurrent and crash.** The route looks up `provider_event` by
   the unique `(provider_name, provider_event_key=event.id)` key
-  ([route.ts:799-813](../../.targets/talivia/src/app/api/payments/stripe/%5BwebsiteId%5D/webhook/route.ts));
+  ([route.ts:799-813](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/src/app/api/payments/stripe/%5BwebsiteId%5D/webhook/route.ts#L799-L813));
   an event already `processed` returns `{duplicate:true}` and does nothing. A redelivery (lost),
   a crash-and-retry, or a concurrent duplicate that loses the unique-index race on
   `provider_event` therefore leaves the state unchanged. The schema's unique key is
-  [schema.prisma:797](../../.targets/talivia/prisma/schema.prisma).
+  [schema.prisma:797](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/prisma/schema.prisma#L797).
 - **Out-of-order delivery is guarded at the write.** `recordSubscriptionState` updates the row
   only through `updateMany` with an ordering predicate: `lastEventAt < input.eventAt`, or equal
   `lastEventAt` with a lower stored `lastEventPriority`
-  ([payment.ts:541-588](../../.targets/talivia/src/queries/prisma/payment.ts)). An event older
+  ([payment.ts:541-588](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/src/queries/prisma/payment.ts#L541-L588)). An event older
   than the stored `last_event_at` matches no row, so it never overwrites newer state; it only
   merges metadata, and that merge is written so the current (newer) values win on key conflict
-  ([payment.ts:572-583](../../.targets/talivia/src/queries/prisma/payment.ts)). This is why a
+  ([payment.ts:572-583](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/src/queries/prisma/payment.ts#L572-L583)). This is why a
   `deleted` arriving before an earlier `updated` keeps the subscription `canceled`, the exact
   case that failed on both SaaS starters and on pre-fix sync-engine.
 - **The create race is handled too.** When no row exists yet the handler inserts, and on a
   unique-constraint violation it retries the same guarded `updateMany`, enriching metadata only
-  if the winning row is newer ([payment.ts:604-635](../../.targets/talivia/src/queries/prisma/payment.ts)).
+  if the winning row is newer ([payment.ts:604-635](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/src/queries/prisma/payment.ts#L604-L635)).
 
 A manual in-order delivery to a scratch database confirmed the handler writes correct, distinct
 final states (sub_one_a canceled, sub_two_a canceled, sub_two_b active, sub_three_a active after
@@ -150,7 +153,7 @@ reorder result is genuine ordering handling, not a handler that drops writes.
   plaintext secret in the fixture was accepted and every delivery verified. Reading the source
   after the push explained why: `decryptProviderSecret` returns the value unchanged when it does
   not carry the encrypted prefix
-  ([provider-secrets.ts:14-15](../../.targets/talivia/src/lib/provider-secrets.ts)), so a
+  ([provider-secrets.ts:14-15](https://github.com/talivia-group/talivia/blob/9b7ad2a6039bce79e20364dbcea44c66a765f398/src/lib/provider-secrets.ts#L14-L15)), so a
   plaintext secret passes through. The fixture stays a schema-derived row within the allowed
   inputs.
 - **Oracle ignore list.** Two application-minted UUID primary keys were added to `ignore`, as

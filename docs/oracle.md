@@ -1,5 +1,7 @@
 # The oracle
 
+The oracle is the part of stutter that decides whether two runs left the same data.
+
 Two runs of the same correct program never produce byte-identical databases. Uuids differ, sequences skip values that a rolled-back duplicate consumed, and timestamps move. The oracle factors that out using only the PostgreSQL catalog. Code: [internal/oracle/oracle.go](../internal/oracle/oracle.go).
 
 ## Generated values
@@ -70,7 +72,7 @@ Each of these stops the run with the sequence named.
 
 Before exploring, stutter replays the trace fault-free twice. If the two runs disagree, the target has nondeterminism the catalog cannot see, so stutter names the unstable columns instead of producing false alarms.
 
-On minipay this caught `idempotency_keys.request_hash`, a hash of a request body that contains a generated customer id. One flag marks it: `-ignore idempotency_keys.request_hash`.
+On minipay this caught `idempotency_keys.request_hash`, a hash of a request body that contains a generated customer id. The config lists it under `ignore`.
 
 ## Limits
 

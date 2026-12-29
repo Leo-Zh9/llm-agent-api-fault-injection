@@ -1,6 +1,6 @@
 {
-  "checked": "2026-12-16",
-  "note": "Hand-maintained. Each target's causes, where they stand upstream, and which single faults belong to which cause. The playground and the README table read from here; outcomes come only from each target's results.json.",
+  "checked": "2026-12-29",
+  "note": "Hand-maintained. Each target's causes, where they stand upstream, and which single faults belong to which cause. The playground reads from here; outcomes come only from each target's results.json.",
   "targets": [
     {
       "id": "better-auth",
@@ -17,7 +17,7 @@
         "c2": {
           "text": "A deleted that arrives before created is dropped, so the late created saves the subscription as active.",
           "upstream": "https://github.com/better-auth/better-auth/issues/12642",
-          "status": "open; my fix is draft PR #13458"
+          "status": "open; fix is draft PR #13458"
         },
         "c3": {
           "text": "An updated that arrives before created is acknowledged and dropped.",
@@ -167,7 +167,7 @@
         "c1": {
           "text": "The webhook event is recorded in one commit and the credits granted in another; if the server dies between them, every retry is skipped and the credits are never granted.",
           "upstream": "https://github.com/wasp-lang/open-saas/issues/796",
-          "status": "filed as #796"
+          "status": "filed as #796; a maintainer is taking over the fix"
         }
       },
       "faults": {

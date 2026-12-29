@@ -22,7 +22,7 @@
 
 <section class="own">
   <h2>Run this against your own app</h2>
-  <p>stutter records your service's real traffic once, then replays it in CI with every redelivery, reorder and crash point, and fails the job when one of them changes the final database state. Each failure comes with a two- or three-request curl script.</p>
+  <p>stutter records your service's real traffic once, then replays it in CI with every redelivery, reorder and crash point, and fails the job when one of them changes the final database state. Each failure is shrunk to the few requests that cause it. Failures that need no crash come with a curl script.</p>
   <p><a class="button" href="https://github.com/Leo-Zh9/llm-agent-api-fault-injection/blob/main/docs/ci.md">Set it up in CI</a> <a class="button ghost" href="https://github.com/Leo-Zh9/llm-agent-api-fault-injection">Source</a></p>
 </section>
 

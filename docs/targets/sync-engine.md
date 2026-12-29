@@ -1,5 +1,8 @@
 # stripe/sync-engine, before and after PR #177
 
+A check of stutter against a known bug: before the fix, 13 of 23 reorders fail; after it, no fault fails. Nothing to report.
+
+
 | | |
 |---|---|
 | Repo | [stripe/sync-engine](https://github.com/stripe/sync-engine), 1,088 stars, 118 forks (read 2026-11-14) |

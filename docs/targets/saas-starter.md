@@ -1,5 +1,10 @@
 # nextjs/saas-starter
 
+Out-of-order Stripe webhooks bring back canceled teams or cancel paying ones.
+
+**Status (2026-12-29):** not reported. Another contributor's open [PR #300](https://github.com/nextjs/saas-starter/pull/300) covers all three effects. Not fixed.
+
+
 | | |
 |---|---|
 | Repo | [nextjs/saas-starter](https://github.com/nextjs/saas-starter), 16,252 stars, 2,747 forks (read 2026-11-14) |
@@ -61,14 +66,14 @@ Unrelated and already reported upstream (#294, #295): `planName` is never set, b
 
 ## Upstream status (checked 2026-12-15)
 
-- `main` is still `6e33e58`, the commit hunted above (`git ls-remote`, 2026-12-15), so the hunt and its 10/10 reproductions are on current `main`. On 2026-12-15 I re-ran the three `repro.sh` scripts the draft names against a build of that commit, each on a fresh database with [scripts/recheck-repro.py](../../scripts/recheck-repro.py). finding-4: `cus_team2 | null | canceled` against `sub_two_b | active` in Stripe's order. finding-1: `sub_one_a | active` against `null | canceled`. finding-3: `sub_two_a | prod_basic | active` against `sub_two_b | prod_plus | active`. Every delivery got 200.
-- No issue reports this. I went through every issue and PR in the repo that mentions Stripe, webhooks or subscriptions (2026-12-15). #294, #295 and #299 are about `planName`, which is unrelated.
+- `main` is still `6e33e58`, the commit hunted above (`git ls-remote`, 2026-12-15), so the hunt and its 10/10 reproductions are on current `main`. On 2026-12-15 the three `repro.sh` scripts the draft names were run again against a build of that commit, each on a fresh database with [scripts/recheck-repro.py](../../scripts/recheck-repro.py). finding-4: `cus_team2 | null | canceled` against `sub_two_b | active` in Stripe's order. finding-1: `sub_one_a | active` against `null | canceled`. finding-3: `sub_two_a | prod_basic | active` against `sub_two_b | prod_plus | active`. Every delivery got 200.
+- No issue reports this. Every issue and PR that mentions Stripe, webhooks or subscriptions was checked (2026-12-15). #294, #295 and #299 are about `planName`, which is unrelated.
 - Two open PRs by another contributor touch it, neither reviewed. What they cover was decided by reading their diffs against each finding's minimal pair, not by running them (both call Stripe's API, which an offline run can't answer):
   - [#300](https://github.com/nextjs/saas-starter/pull/300) stores the last applied `event.created` on the team and skips older events. That covers all three effects, with the one-second resolution of `event.created` as its stated limit.
   - [#301](https://github.com/nextjs/saas-starter/pull/301) re-reads the subscription from Stripe, which covers effects 1 and 3. It also returns early when `team.stripeSubscriptionId` differs from the event's subscription. In effect 2, B's `updated(active)` arrives while the team still points at A, so that check drops it with a 200, A's late `deleted` then cancels the team, and the paying team still ends `canceled`.
 - The repo has had no merged change since 2025-12-11, so expect a slow answer either way.
 
-**Classification:** fileable. The bug is open on `main` and has no issue; #300 is a candidate fix.
+**Classification:** the bug is open on `main` and has no issue. #300 is a candidate fix, so no issue was filed.
 
 ## Issue draft (not filed)
 
@@ -89,7 +94,7 @@ The repo has no issue template or CONTRIBUTING, so this is plain.
 > **Reproduction of case 2** (two signed events, curl and openssl only):
 >
 > ```bash
-> git clone --depth 1 https://github.com/Leo-Zh9/stutter
+> git clone --depth 1 https://github.com/Leo-Zh9/llm-agent-api-fault-injection stutter
 > cd stutter/targets/saas-starter/hunt/finding-4   # repro.sh, 7.json (A deleted), 9.json (B updated)
 > ```
 >
@@ -108,6 +113,6 @@ The repo has no issue template or CONTRIBUTING, so this is plain.
 >
 > Reset the row (`UPDATE teams SET stripe_subscription_id = NULL, subscription_status = NULL WHERE stripe_customer_id = 'cus_team2'`) and run `./repro.sh clean`, which sends the same two events in Stripe's order: the team ends `sub_two_b`, `active`. Cases 1 and 3 have the same layout in `finding-1` and `finding-3` next to it.
 >
-> Found while bug hunting with [Stutter](https://github.com/Leo-Zh9/stutter), a webhook replay tool I built. Each case reproduced 10 times out of 10 on fresh databases.
+> Found while bug hunting with [stutter](https://github.com/Leo-Zh9/llm-agent-api-fault-injection), a webhook replay tool I built. Each case reproduced 10 times out of 10 on fresh databases.
 >
 > **Possible fix.** Stripe's own advice is to treat the event as a signal and read the subscription from the API before writing. A smaller fix is to store the last applied `event.created` on the team and ignore older events, which is what #300 does and which covers all three cases. #301 re-reads from Stripe, but its check that returns when `team.stripeSubscriptionId` differs from the event's subscription drops B's activation in case 2 if it arrives while the team still points at A, so case 2 still ends `canceled`.

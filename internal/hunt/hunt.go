@@ -1,6 +1,6 @@
 // Package hunt runs every single fault a trace admits against a target,
 // shrinks each failure, groups identical minimal reproductions, and writes a
-// report plus a curl script per finding.
+// report plus a repro script per finding.
 package hunt
 
 import (
