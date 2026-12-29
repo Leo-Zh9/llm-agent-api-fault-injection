@@ -424,11 +424,47 @@ func plan(s replay.Schedule) []step {
 	return out
 }
 
-// WriteRepro writes repro.sh plus one body file per request. The script
-// signs Stripe deliveries itself with openssl at send time.
+// reproHeaders is a request's header file: the recorded headers the replayer
+// sends, without those the config overrides or the script signs itself.
+func reproHeaders(cfg *config.Config, e trace.Entry) []byte {
+	set := map[string]bool{} // lower-case names supplied elsewhere
+	for k := range cfg.Headers {
+		set[strings.ToLower(k)] = true
+	}
+	if e.Kind == trace.Webhook && cfg.Webhooks.Signing == "stripe" {
+		h := cfg.Webhooks.Header
+		if h == "" {
+			h = "Stripe-Signature"
+		}
+		set[strings.ToLower(h)] = true
+	}
+	var names []string
+	for k := range e.Headers {
+		if !set[strings.ToLower(k)] {
+			names = append(names, k)
+			set[strings.ToLower(k)] = true
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, k := range names {
+		fmt.Fprintf(&b, "%s: %s\n", k, e.Headers[k])
+	}
+	if !set["content-type"] {
+		b.WriteString("Content-Type:\n") // curl would add one of its own
+	}
+	return []byte(b.String())
+}
+
+// WriteRepro writes repro.sh plus a body and a header file per request. The
+// script signs Stripe deliveries itself with openssl at send time. The files
+// carry the recorded credentials, so only their owner can read them.
 // usage: BASE_URL=http://127.0.0.1:3000 ./repro.sh [faulted|clean]
 func WriteRepro(dir string, cfg *config.Config, tr []trace.Entry, s replay.Schedule) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	by := map[int]trace.Entry{}
@@ -436,7 +472,10 @@ func WriteRepro(dir string, cfg *config.Config, tr []trace.Entry, s replay.Sched
 		by[e.Seq] = e
 	}
 	for _, q := range s.Seqs {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", q)), by[q].Body, 0o644); err != nil {
+		if err := trace.WritePrivate(filepath.Join(dir, fmt.Sprintf("%d.json", q)), by[q].Payload(), 0o600); err != nil {
+			return err
+		}
+		if err := trace.WritePrivate(filepath.Join(dir, fmt.Sprintf("%d.headers", q)), reproHeaders(cfg, by[q]), 0o600); err != nil {
 			return err
 		}
 	}
@@ -469,7 +508,7 @@ send() {
   hdr=(-H "Stripe-Signature: t=$t,v1=$sig")
 `)
 	}
-	b.WriteString(`  curl -sS -o /dev/null -w "$f %{http_code}\n" -X "$method" "$BASE_URL$path" -H 'Content-Type: application/json' ${hdr[@]+"${hdr[@]}"} ${STATIC[@]+"${STATIC[@]}"} --data-binary @"$f"
+	b.WriteString(`  curl -sS -o /dev/null -w "$f %{http_code}\n" -X "$method" "$BASE_URL$path" -H @"${f%.json}.headers" ${hdr[@]+"${hdr[@]}"} ${STATIC[@]+"${STATIC[@]}"} --data-binary @"$f"
 }
 if [ "${1:-faulted}" = clean ]; then
 `)
@@ -491,7 +530,7 @@ if [ "${1:-faulted}" = clean ]; then
 		}
 	}
 	b.WriteString("fi\n")
-	return os.WriteFile(filepath.Join(dir, "repro.sh"), []byte(b.String()), 0o755)
+	return trace.WritePrivate(filepath.Join(dir, "repro.sh"), []byte(b.String()), 0o700)
 }
 
 func Markdown(r *Result) string {
