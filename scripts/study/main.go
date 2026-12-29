@@ -5,6 +5,8 @@
 //	go run ./scripts/study -mode record         claude-haiku-5-5 under a spend cap
 //	go run ./scripts/study -mode replay         the recorded cassettes, offline
 //
+// -model picks another model; give it its own -out and -cassettes.
+//
 // Results are written after every trial. An interrupted recording can be
 // started again: replies already in the cassettes are not paid for twice.
 //
@@ -156,6 +158,7 @@ type Results struct {
 func main() {
 	log.SetFlags(log.Ltime)
 	mode := flag.String("mode", "scripted", "scripted, record or replay")
+	model := flag.String("model", liveModel, "model for record and replay; use separate -out and -cassettes per model")
 	trials := flag.Int("trials", 10, "trials of the correct apps")
 	bugTrials := flag.Int("bug-trials", 3, "trials of each seeded bug (scripted mode)")
 	only := flag.String("tasks", "refund,support,inventory", "tasks to run")
@@ -176,7 +179,7 @@ func main() {
 	ctx := context.Background()
 	res := &Results{Mode: *mode, Model: "scripted (no model)", When: time.Now().UTC().Format("2006-01-02"), Trials: *trials, BugTrials: *bugTrials, Lanes: *lanes}
 	if *mode != "scripted" {
-		res.Model = liveModel
+		res.Model = *model
 	}
 	var chosen []string
 	for _, name := range strings.Split(*only, ",") {
@@ -217,7 +220,7 @@ func main() {
 			if bug != "" {
 				n = *bugTrials
 			}
-			study(ctx, env, res, task.name, bug, *mode, *cassettes, n, *lanes, save)
+			study(ctx, env, res, task.name, bug, *mode, *model, *cassettes, n, *lanes, save)
 		}
 	}
 	res.Complete = true
@@ -229,7 +232,7 @@ func cassettePath(dir, task string, trial int) string {
 	return filepath.Join(dir, fmt.Sprintf("%s-%02d.jsonl", task, trial))
 }
 
-func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, cassettes string, trials, lanes int,
+func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, model, cassettes string, trials, lanes int,
 	save func(task, variant string, trial int, rs []run)) {
 	variant := bug
 	if variant == "" {
@@ -254,7 +257,7 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 			// The reply's free text is the model's, not the app's.
 			cfg.Ignore = append(cfg.Ignore, "chat_requests.response.reply")
 			serve = append(slices.Clone(extra), "ANTHROPIC_BASE_URL={MODEL_URL}",
-				"ANTHROPIC_API_KEY=sk-stutter-placeholder", "MINIAGENT_CLAUDE_MODEL="+liveModel)
+				"ANTHROPIC_API_KEY=sk-stutter-placeholder", "MINIAGENT_CLAUDE_MODEL="+model)
 		}
 		tpl := cfg.TemplateName("study")
 		must(cfg.PrepareTemplate(ctx, env, tpl, extra))
