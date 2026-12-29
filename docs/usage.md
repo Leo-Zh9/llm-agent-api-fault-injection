@@ -46,6 +46,7 @@ Describe the service in a `stutter.json`.
 | `idempotency_header` | API calls without this header are never retried or faulted. |
 | `headers` | Sent on every replayed request, over the recorded header of the same name. `${ENV}` is expanded. `record` leaves these out of the trace. |
 | `webhooks.prefix` | Requests under this path are provider deliveries, which may always be redelivered. |
+| `webhooks.object_path` | Dotted JSON path naming what a delivery is about (`data.object.customer`). Two deliveries with the same value are tried in the other order. Without it, stutter can only pair deliveries that mention an id an earlier response returned, and the report says which it left out. |
 | `webhooks.signing` | `stripe` signs each delivery at send time (`t=...,v1=HMAC-SHA256`), since recorded signatures expire after 300 s. |
 | `webhooks.retry` | `5xx` (default) or `non-2xx`. Stripe retries any non-2xx. A diff only counts after the provider's retries are used up. |
 | `ignore` | `table.column` values the oracle should skip, or a path inside a JSON column (`table.column.key.key`, `[]` for array elements) such as a nonce or a signature. stutter names any columns that are needed: see the false-alarm guard in [oracle.md](oracle.md). |

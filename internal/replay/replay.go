@@ -1101,6 +1101,26 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 			out = append(out, Fault{Type: Concurrent, Seq: e.Seq})
 		}
 	}
+	objOf := webhookObjects(tr, sp)
+	var hooks []trace.Entry
+	for _, e := range tr {
+		if objOf[e.Seq] != "" {
+			hooks = append(hooks, e)
+		}
+	}
+	for i := 0; i < len(hooks); i++ {
+		for j := i + 1; j < len(hooks); j++ {
+			if objOf[hooks[i].Seq] == objOf[hooks[j].Seq] {
+				out = append(out, Fault{Type: Reorder, Seq: hooks[i].Seq, Seq2: hooks[j].Seq})
+			}
+		}
+	}
+	return out
+}
+
+// webhookObjects names what each webhook delivery is about, where stutter can
+// tell (see Space.WebhookObject).
+func webhookObjects(tr []trace.Entry, sp Space) map[int]string {
 	objOf := map[int]string{}
 	minted := map[string]bool{}
 	for _, e := range tr {
@@ -1109,7 +1129,6 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 			collectStrings(v, minted)
 		}
 	}
-	var hooks []trace.Entry
 	for _, e := range tr {
 		if e.Kind != trace.Webhook {
 			continue
@@ -1137,17 +1156,38 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 		}
 		if obj != "" {
 			objOf[e.Seq] = obj
-			hooks = append(hooks, e)
 		}
 	}
-	for i := 0; i < len(hooks); i++ {
-		for j := i + 1; j < len(hooks); j++ {
-			if objOf[hooks[i].Seq] == objOf[hooks[j].Seq] {
-				out = append(out, Fault{Type: Reorder, Seq: hooks[i].Seq, Seq2: hooks[j].Seq})
-			}
+	return objOf
+}
+
+// ReorderNote says which webhook deliveries no reorder fault can touch because
+// stutter cannot tell what they are about, and what to set; "" if none.
+func ReorderNote(tr []trace.Entry, sp Space) string {
+	objOf := webhookObjects(tr, sp)
+	total := 0
+	var unknown []string
+	for _, e := range tr {
+		if e.Kind != trace.Webhook {
+			continue
+		}
+		total++
+		if objOf[e.Seq] == "" {
+			unknown = append(unknown, fmt.Sprintf("#%d", e.Seq))
 		}
 	}
-	return out
+	if total < 2 || len(unknown) == 0 {
+		return ""
+	}
+	n := len(unknown)
+	if n > 10 {
+		unknown = append(unknown[:10], "...")
+	}
+	why := "stutter cannot tell what they are about; set webhooks.object_path to the dotted JSON path that names it, such as data.object.customer"
+	if sp.WebhookObject != "" {
+		why = fmt.Sprintf("they have no string at webhooks.object_path %q", sp.WebhookObject)
+	}
+	return fmt.Sprintf("Reorder was not tried on %d of %d webhook deliveries (%s): %s.", n, total, strings.Join(unknown, ", "), why)
 }
 
 // Admits reports whether fault type t may be placed on request e.

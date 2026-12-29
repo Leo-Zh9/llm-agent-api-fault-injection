@@ -59,6 +59,8 @@ type Result struct {
 	Schedules int               `json:"single_fault_schedules"`
 	ByType    map[string]*Tally `json:"by_fault_type"`
 	NoOpPairs []string          `json:"no_op_reorder_pairs"`
+	// ReorderSkipped names deliveries no reorder fault could be placed on.
+	ReorderSkipped string `json:"reorder_skipped,omitempty"`
 	// RetriedAfterError lists schedules whose first run failed with a tool
 	// error (such as a request timeout) and were run once more.
 	RetriedAfterError []string            `json:"retried_after_error,omitempty"`
@@ -157,6 +159,9 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 		sp.Pending = cs.Pending
 	}
 	singles := replay.Faults(tr, sp)
+	if res.ReorderSkipped = replay.ReorderNote(tr, sp); res.ReorderSkipped != "" {
+		say(res.ReorderSkipped)
+	}
 	if crash {
 		res.Crash = &cs
 		singles = append(singles, cs.Faults...)
@@ -613,6 +618,9 @@ func Markdown(r *Result) string {
 		}
 	}
 	fmt.Fprintf(&b, "\nNo-op reorder pairs (dropping both events leaves the state unchanged, so their pass says nothing about ordering): %d.\n\n", len(r.NoOpPairs))
+	if r.ReorderSkipped != "" {
+		b.WriteString(r.ReorderSkipped + "\n\n")
+	}
 	if len(r.RetriedAfterError) > 0 {
 		fmt.Fprintf(&b, "Run twice after a tool error in their first run, such as a request timeout: %s. Each is counted by its second run.\n\n", strings.Join(r.RetriedAfterError, ", "))
 	}

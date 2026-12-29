@@ -181,6 +181,9 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	}
 	scheds := explore.Schedules(tr, sp, *seed, *random)
 	fmt.Printf("%d requests, %d schedules\n", len(tr), len(scheds))
+	if note := replay.ReorderNote(tr, sp); note != "" {
+		fmt.Println(note)
+	}
 	idx, outs := r.FirstFailure(ctx, scheds)
 	for _, o := range outs {
 		if o.Err != "" {
