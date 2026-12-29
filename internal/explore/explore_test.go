@@ -11,7 +11,9 @@ import (
 
 func runner(t *testing.T, bug string) *explore.Runner {
 	env := testenv.Env(t)
-	r := &explore.Runner{Cfg: testenv.Config(t, env, bug), Trace: testenv.Trace(t), Lanes: 8, Seed: 1}
+	// The trace was recorded on the correct variant; a seeded bug may answer
+	// some of it differently.
+	r := &explore.Runner{Cfg: testenv.Config(t, env, bug), Trace: testenv.Trace(t), Lanes: 8, Seed: 1, AllowStatusChanges: bug != ""}
 	if err := r.CheckStable(context.Background()); err != nil {
 		t.Fatal(err)
 	}

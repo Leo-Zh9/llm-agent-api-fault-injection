@@ -133,3 +133,5 @@ Made after one live smoke trial per task (13 paid calls, every run judged correc
 - The scripted results were regenerated after the changes above. Every verdict count matches except one row, support `done-before-run` under `crash`, whose commit points vary between trials: one more run, and 33 of 33 schedules stable instead of 32.
 - The live study on claude-haiku-5-5 has run: 10 trials of each correct app ([results](results/claude-haiku-5-5/RESULTS.md)).
 - A second model, claude-sonnet-5-6, is run the same way. This is written before any call to it. `-model` selects it.
+- Both live studies are complete. Every run ended in the correct state: 860 of 860 on [claude-haiku-5-5](results/claude-haiku-5-5/RESULTS.md) and 860 of 860 on [claude-sonnet-5-6](results/claude-sonnet-5-6/RESULTS.md). A repeated request is answered from the recording, so neither says how a model behaves when asked again. They say the three correct apps held up with real models choosing the tool calls.
+- The first minutes of the claude-sonnet-5-6 study ran while the machine was busy with another test run, so some of its timings are high. No run failed.

@@ -54,7 +54,7 @@ var secretPrefixes = []string{"ANTHROPIC_", "OPENAI_"}
 
 var secretNames = map[string]bool{
 	"API_KEY": true, "TOKEN": true, "SECRET": true, "PASSWORD": true, "PGPASSWORD": true,
-	"SSH_AUTH_SOCK": true, "KUBECONFIG": true, "NETRC": true,
+	"SSH_AUTH_SOCK": true, "KUBECONFIG": true, "NETRC": true, "STUTTER_DATABASE_URL": true,
 }
 
 func looksSecret(name string) bool {

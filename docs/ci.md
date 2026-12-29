@@ -73,17 +73,19 @@ The action sets up Go and uv, starts a throwaway PostgreSQL 16, builds stutter a
 | `working-directory` | `.` | where stutter runs |
 | `out` | `stutter-hunt` | report directory |
 | `args` | | extra flags, e.g. `-no-crash`, `-lanes 4`, `-env KEY=value` |
-| `upload` | `true` | upload the report as an artifact |
+| `upload` | `true` | upload the report as an artifact, without the `*.credentials` files |
 | `artifact-name` | `stutter-hunt` | give each job its own if several hunt |
 
-Output `exit-code`: `0` when nothing changed the final state, `1` when a finding was found and shrunk. Exit code `2` means stutter itself failed, for example because your service didn't start.
+Output `exit-code`: `0` when nothing changed the final state, `1` when a finding was found and shrunk. Exit code `2` means there is no verdict, for example because your service didn't start or no fault fired.
 
 ## 4. Read a failure
 
 The report is in the job summary, and the `stutter-hunt` artifact has one folder per finding:
 
 - `REPORT.md`: each finding, the minimal set of requests and faults that still breaks, and the rows that differ;
-- `finding-N/repro.sh` with the request bodies: replays the failing order against any running copy of your service with curl and openssl. `./repro.sh clean` sends the same requests in the original order.
+- `finding-N/repro.sh` with the request bodies: replays the failing order against any running copy of your service with curl and openssl. `./repro.sh clean` sends the same requests in the original order. Recorded credentials are not in the artifact: the script names each `*.credentials` file it misses and what to put in it.
+
+Request bodies and database rows are uploaded as they are. Record with test data only, and set `upload: false` if even that should stay out of the artifact.
 
 ## How long it takes
 

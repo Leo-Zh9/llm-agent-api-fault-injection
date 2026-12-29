@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -118,7 +119,15 @@ func Start(ctx context.Context, s Spec, db DB) (*Process, error) {
 	return nil, lastErr
 }
 
+var urlPassword = regexp.MustCompile(`(://[^:/@\s]*:)[^@\s]+@`)
+
+// HidePasswords blanks the password in every URL of a child process's output.
+// Services and migration tools like to print the database URL they were given,
+// and stutter's errors end up in CI logs.
+func HidePasswords(s string) string { return urlPassword.ReplaceAllString(s, "${1}[redacted]@") }
+
 func tail(s string) string {
+	s = HidePasswords(s)
 	if len(s) > 2000 {
 		return "..." + s[len(s)-2000:]
 	}

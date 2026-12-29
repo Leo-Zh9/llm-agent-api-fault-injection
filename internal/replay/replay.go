@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -160,7 +161,7 @@ type Config struct {
 	ObserveCommits bool
 	// Rules widen which API calls the client may retry (see trace.Rule).
 	Rules []trace.Rule
-	// Headers are sent on every request: static values, never recorded.
+	// Headers are sent on every request, over recorded ones of the same name.
 	Headers map[string]string
 	// Model, when set, is served by a scripted model stub for each run;
 	// the service finds it through the {MODEL_URL} placeholder.
@@ -213,6 +214,7 @@ type WebhookPolicy struct {
 type Result struct {
 	Canon     *oracle.Canon
 	State     *oracle.State
+	Status    map[int]int        // the response status each request ended with
 	Commits   map[int]int        // commit points per request (proxy runs only)
 	BgCommits int                // commits seen while no request was in flight
 	Pending   map[int]PendingObs // resume requests (observation runs only)
@@ -285,6 +287,9 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	holds := false
 	for i := range s.Faults {
 		if s.Faults[i].Type == Crash {
+			if crash != nil {
+				return Result{Err: errors.New("a schedule can hold only one crash")}
+			}
 			crash = &s.Faults[i]
 		}
 		holds = holds || s.Faults[i].Type == ConcurrentAt
@@ -292,20 +297,20 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	dbFor := target.DB{DSN: cfg.Env.DSN(db), URL: cfg.Env.URL(db), SocketURL: cfg.Env.SocketURL(db)}
 	var px *pgproxy.Proxy
 	if crash != nil || holds || cfg.ObserveCommits {
-		px, err = pgproxy.New(cfg.Env.SocketDir, cfg.Env.Port, true)
+		px, err = pgproxy.New(cfg.Env.Host, cfg.Env.Port, true)
 		if err != nil {
 			return Result{Err: err}
 		}
 		defer px.Close()
-		dbFor = target.DB{
-			DSN:       fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=disable", px.Dir, px.Port, cfg.Env.User, db),
-			URL:       fmt.Sprintf("postgres://%s@%s/%s?sslmode=disable", cfg.Env.User, px.TCPAddr, db),
-			SocketURL: fmt.Sprintf("postgres://%s@/%s?host=%s&port=%s&sslmode=disable", cfg.Env.User, db, px.Dir, px.Port),
+		tcp := cfg.Env.Server
+		if tcp.Host, tcp.Port, err = net.SplitHostPort(px.TCPAddr); err != nil {
+			return Result{Err: err}
 		}
-		if px.Dir == "" {
-			// No unix socket: all target connection strings use the proxy's TCP listener.
-			dbFor.DSN, dbFor.SocketURL = dbFor.URL, dbFor.URL
+		sock := tcp // no unix socket: every connection string uses the proxy's TCP listener
+		if px.Dir != "" {
+			sock.Host, sock.Port = px.Dir, px.Port
 		}
+		dbFor = target.DB{DSN: sock.DSN(db), URL: tcp.URL(db), SocketURL: sock.SocketURL(db)}
 	}
 	var made []check.Call
 	var prompts []string
@@ -400,7 +405,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		// A fresh connection per request: a service may close a kept-alive
 		// connection after an error, and reusing it would turn the next
 		// request into a transport error the service never caused.
-		http: &http.Client{Timeout: cfg.RequestTimeout, Transport: &http.Transport{DisableKeepAlives: true}},
+		http: httpClient(cfg.RequestTimeout),
 		rng:  rand.New(rand.NewSource(seed)), subst: map[string]string{}, nums: map[int64]int64{}, dbName: db,
 	}
 	if len(conc) > 0 && cfg.Barrier {
@@ -438,6 +443,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		res.Pending = map[int]PendingObs{}
 	}
 	res.Completed = true
+	res.Status = map[int]int{}
 	for _, q := range order {
 		e := bySeq[q]
 		var r response
@@ -523,6 +529,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			res.Pending[q] = PendingObs{Before: c.resume.before != "", After: after != "" && after != c.resume.before}
 		}
 		c.resume = nil
+		res.Status[q] = r.status
 		res.Completed = res.Completed && r.status >= 200 && r.status < 300
 		c.learn(e, r)
 	}
@@ -661,6 +668,13 @@ func (c *client) mayRetry() bool {
 	return true
 }
 
+// httpClient sends one request per connection and, like the recording proxy,
+// takes a redirect as the answer: the trace holds the request that followed it.
+func httpClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // once sends a single attempt and reads the full response.
 func (c *client) once(ctx context.Context, e trace.Entry) (response, error) {
 	return c.onceWith(ctx, e, c.http)
@@ -668,12 +682,15 @@ func (c *client) once(ctx context.Context, e trace.Entry) (response, error) {
 
 func (c *client) onceWith(ctx context.Context, e trace.Entry, hc *http.Client) (response, error) {
 	body := c.rewrite(e.Body)
+	if e.BodyEncoding != "" {
+		body = e.Payload() // ids are only rewritten in JSON
+	}
 	req, err := http.NewRequestWithContext(ctx, e.Method, c.base+c.rewritePath(e.Path), bytes.NewReader(body))
 	if err != nil {
 		return response{}, err
 	}
 	for k, v := range e.Headers {
-		req.Header.Set(k, v)
+		req.Header.Set(k, c.rewriteHeader(k, v))
 	}
 	for k, v := range c.cfg.Headers {
 		req.Header.Set(k, v)
@@ -764,7 +781,7 @@ func (c *client) crashed(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, 
 func (c *client) held(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, k int) (response, bool, string, error) {
 	// A may be parked for HoldTimeout, so the default 10s client timeout
 	// would cut it off and pose as a transport error.
-	hc := &http.Client{Timeout: c.cfg.HoldTimeout + max(20*time.Second, c.cfg.RequestTimeout), Transport: &http.Transport{DisableKeepAlives: true}}
+	hc := httpClient(c.cfg.HoldTimeout + max(20*time.Second, c.cfg.RequestTimeout))
 	heldCh, release := px.ArmHold(e.Seq, k)
 	defer release()
 	type out struct {
@@ -986,9 +1003,12 @@ func (c *client) rewrite(body json.RawMessage) []byte {
 	if dec.Decode(&v) != nil {
 		return body
 	}
-	v = c.substAll(v)
-	b, _ := json.Marshal(v)
-	return b
+	before, _ := json.Marshal(v)
+	after, _ := json.Marshal(c.substAll(v))
+	if bytes.Equal(before, after) {
+		return body // as recorded, since a signature may cover the exact bytes
+	}
+	return after
 }
 
 func (c *client) substAll(v any) any {
@@ -1019,6 +1039,27 @@ func (c *client) substAll(v any) any {
 	return v
 }
 
+// rewriteHeader puts live values where a header carries a recorded one: the
+// whole value, the credential after a scheme ("Bearer <token>"), or a cookie.
+func (c *client) rewriteHeader(name, v string) string {
+	if y, ok := c.subst[v]; ok {
+		return y
+	}
+	if strings.EqualFold(name, "Cookie") {
+		parts := strings.Split(v, "; ")
+		for i, p := range parts {
+			if k, val, ok := strings.Cut(p, "="); ok {
+				parts[i] = k + "=" + c.subst1(val)
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
+	if scheme, val, ok := strings.Cut(v, " "); ok {
+		return scheme + " " + c.subst1(val)
+	}
+	return v
+}
+
 // subst1 maps one recorded id to its live value.
 func (c *client) subst1(s string) string {
 	if y, ok := c.subst[s]; ok {
@@ -1027,18 +1068,36 @@ func (c *client) subst1(s string) string {
 	return s
 }
 
+// rewritePath puts live ids in place of recorded path segments and query
+// parameter values.
 func (c *client) rewritePath(p string) string {
-	parts := strings.Split(p, "/")
-	for i, s := range parts {
+	live := func(s string) string {
 		if y, ok := c.subst[s]; ok {
-			parts[i] = y
-		} else if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return y
+		}
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
 			if y, ok := c.nums[n]; ok {
-				parts[i] = strconv.FormatInt(y, 10)
+				return strconv.FormatInt(y, 10)
 			}
 		}
+		return s
 	}
-	return strings.Join(parts, "/")
+	path, query, hasQuery := strings.Cut(p, "?")
+	parts := strings.Split(path, "/")
+	for i, s := range parts {
+		parts[i] = live(s)
+	}
+	path = strings.Join(parts, "/")
+	if !hasQuery {
+		return path
+	}
+	params := strings.Split(query, "&")
+	for i, s := range params {
+		if k, v, ok := strings.Cut(s, "="); ok {
+			params[i] = k + "=" + live(v)
+		}
+	}
+	return path + "?" + strings.Join(params, "&")
 }
 
 // Space says which faults a trace admits.
@@ -1073,6 +1132,26 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 			out = append(out, Fault{Type: Concurrent, Seq: e.Seq})
 		}
 	}
+	objOf := webhookObjects(tr, sp)
+	var hooks []trace.Entry
+	for _, e := range tr {
+		if objOf[e.Seq] != "" {
+			hooks = append(hooks, e)
+		}
+	}
+	for i := 0; i < len(hooks); i++ {
+		for j := i + 1; j < len(hooks); j++ {
+			if objOf[hooks[i].Seq] == objOf[hooks[j].Seq] {
+				out = append(out, Fault{Type: Reorder, Seq: hooks[i].Seq, Seq2: hooks[j].Seq})
+			}
+		}
+	}
+	return out
+}
+
+// webhookObjects names what each webhook delivery is about, where stutter can
+// tell (see Space.WebhookObject).
+func webhookObjects(tr []trace.Entry, sp Space) map[int]string {
 	objOf := map[int]string{}
 	minted := map[string]bool{}
 	for _, e := range tr {
@@ -1081,7 +1160,6 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 			collectStrings(v, minted)
 		}
 	}
-	var hooks []trace.Entry
 	for _, e := range tr {
 		if e.Kind != trace.Webhook {
 			continue
@@ -1109,17 +1187,38 @@ func Faults(tr []trace.Entry, sp Space) []Fault {
 		}
 		if obj != "" {
 			objOf[e.Seq] = obj
-			hooks = append(hooks, e)
 		}
 	}
-	for i := 0; i < len(hooks); i++ {
-		for j := i + 1; j < len(hooks); j++ {
-			if objOf[hooks[i].Seq] == objOf[hooks[j].Seq] {
-				out = append(out, Fault{Type: Reorder, Seq: hooks[i].Seq, Seq2: hooks[j].Seq})
-			}
+	return objOf
+}
+
+// ReorderNote says which webhook deliveries no reorder fault can touch because
+// stutter cannot tell what they are about, and what to set; "" if none.
+func ReorderNote(tr []trace.Entry, sp Space) string {
+	objOf := webhookObjects(tr, sp)
+	total := 0
+	var unknown []string
+	for _, e := range tr {
+		if e.Kind != trace.Webhook {
+			continue
+		}
+		total++
+		if objOf[e.Seq] == "" {
+			unknown = append(unknown, fmt.Sprintf("#%d", e.Seq))
 		}
 	}
-	return out
+	if total < 2 || len(unknown) == 0 {
+		return ""
+	}
+	n := len(unknown)
+	if n > 10 {
+		unknown = append(unknown[:10], "...")
+	}
+	why := "stutter cannot tell what they are about; set webhooks.object_path to the dotted JSON path that names it, such as data.object.customer"
+	if sp.WebhookObject != "" {
+		why = fmt.Sprintf("they have no string at webhooks.object_path %q", sp.WebhookObject)
+	}
+	return fmt.Sprintf("Reorder was not tried on %d of %d webhook deliveries (%s): %s.", n, total, strings.Join(unknown, ", "), why)
 }
 
 // Admits reports whether fault type t may be placed on request e.
