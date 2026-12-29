@@ -11,7 +11,7 @@ Reports sent to other projects. As of 2026-12-29, one of them is fixed. A script
 <!-- bugs:start -->
 | Project | Bug | Link | Filed | Status | Last activity |
 |---|---|---|---|---|---|
-| [@better-auth/stripe](docs/targets/better-auth.md) | An early subscription event rewrites the customer's other subscription, and a deleted that arrives before created leaves a canceled subscription active | [#12642](https://github.com/better-auth/better-auth/issues/12642) | 2026-11-15 | Fix in progress | 2026-12-11 (2 comments) |
+| [@better-auth/stripe](docs/targets/better-auth.md) | An early subscription event rewrites the customer's other subscription, and a deleted that arrives before created leaves a canceled subscription active | [#12642](https://github.com/better-auth/better-auth/issues/12642) | 2026-11-15 | Fix in progress | 2026-12-29 (2 comments) |
 | [@better-auth/stripe](docs/targets/better-auth.md) | Fix: a subscription created outside checkout stays canceled when deleted arrives before created | [PR #13458](https://github.com/better-auth/better-auth/pull/13458) | 2026-12-16 | Draft | none yet |
 | [getpaykit/paykit](docs/targets/paykit.md) | A delayed or retried subscription event overwrites newer state, and a stale event about an old subscription ends the current one | [#222](https://github.com/getpaykit/paykit/issues/222) | 2026-12-16 | Awaiting response | none yet |
 | [getpaykit/paykit](docs/targets/paykit.md) | If the app dies after claiming a webhook, an automatic retry within 5 minutes is answered 200 as a duplicate and the event is never applied | [#223](https://github.com/getpaykit/paykit/issues/223) | 2026-12-16 | Awaiting response | none yet |
