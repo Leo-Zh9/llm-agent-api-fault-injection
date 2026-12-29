@@ -30,6 +30,11 @@ function clone() {
 }
 const drop = (db) => psql("postgres", `DROP DATABASE IF EXISTS ${db} WITH (FORCE)`)
 
+// Servers still running, so a probe that gives up does not leave one behind.
+const live = new Set()
+const killAll = () => Promise.all([...live].map((kill) => kill()))
+process.on("SIGTERM", () => killAll().then(() => process.exit(143)))
+
 async function start(db) {
   const port = 8100 + (n % 800)
   const env = { ...process.env }
@@ -50,7 +55,9 @@ async function start(db) {
       process.kill(-proc.pid, "SIGKILL")
     } catch {}
     await exited
+    live.delete(kill)
   }
+  live.add(kill)
   for (let i = 0; i < 900; i++) {
     try {
       if ((await fetch(`${base}/health`)).ok) return { base, kill }
@@ -61,9 +68,7 @@ async function start(db) {
   throw new Error("server did not become healthy")
 }
 
-const checks = () =>
-  cfg.checks.state.map((c) => ({ name: c.name, want: c.want, sql: c.sql }))
-const evaluate = (db) => checks().map((c) => ({ name: c.name, want: c.want, got: Number(psql(db, c.sql)) }))
+const evaluate = (db) => cfg.checks.state.map((c) => ({ name: c.name, want: c.want, got: Number(psql(db, c.sql)) }))
 const rows = (db) =>
   psql(db, `SELECT 'payment ' || p.amount::int || ' capture ' || c.amount::int FROM capture c JOIN payment p ON p.id = c.payment_id WHERE c.deleted_at IS NULL
     UNION ALL SELECT 'payment ' || p.amount::int || ' captured_at ' || CASE WHEN captured_at IS NULL THEN 'null' ELSE 'set' END FROM payment p
@@ -177,6 +182,7 @@ for (let i = 0; i < requests.length; i++) {
       console.log((await f()).join("\n"))
     } catch (e) {
       console.log(`## request ${i + 1}: probe error: ${e.message}`)
+      await killAll()
     }
   }
   await attempt(() => twice(i))
