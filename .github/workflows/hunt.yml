@@ -63,6 +63,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true # Wasp needs a newer 26.x than the runner has cached
       - if: steps.check.outputs.action == 'run'
         uses: astral-sh/setup-uv@v6
         with:
