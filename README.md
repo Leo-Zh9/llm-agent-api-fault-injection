@@ -40,7 +40,7 @@ cd stutter
 make demo
 ```
 
-This runs stutter on minipay, a small simulated payments API with one planted bug per variant. It takes about 3 minutes, prints the report and writes it to `.demo-results/`.
+This runs stutter on minipay, a small simulated payments API with one planted bug per variant. It takes 3 to 4 minutes, prints the report and writes it to `.demo-results/`.
 
 To see one bug as a minimal reproduction:
 
