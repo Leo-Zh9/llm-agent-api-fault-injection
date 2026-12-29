@@ -159,7 +159,9 @@ func Run(ctx context.Context, cfg Config) (*Results, error) {
 	runner := func(bug string, barrier bool) *explore.Runner {
 		rc := tc.Replay(env, tplName(bug), []string{"BUG=" + bug})
 		rc.Barrier = barrier
-		return &explore.Runner{Cfg: rc, Trace: tr, Lanes: cfg.Lanes, Seed: cfg.Seed}
+		// The trace was recorded on the correct variant; a seeded bug may
+		// answer some of it differently.
+		return &explore.Runner{Cfg: rc, Trace: tr, Lanes: cfg.Lanes, Seed: cfg.Seed, AllowStatusChanges: bug != ""}
 	}
 	for _, v := range Variants {
 		if err := tc.PrepareTemplate(ctx, env, tplName(v.Bug), []string{"BUG=" + v.Bug}); err != nil {

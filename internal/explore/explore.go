@@ -25,6 +25,10 @@ type Runner struct {
 	Trace []trace.Entry
 	Lanes int
 	Seed  int64
+	// AllowStatusChanges lets the fault-free replay end requests with other
+	// statuses than the trace recorded: for a trace replayed on purpose
+	// against a different build.
+	AllowStatusChanges bool
 
 	mu        sync.Mutex
 	baselines map[string]*oracle.Canon
@@ -158,6 +162,9 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 		if x.ModelMisses > 0 {
 			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
 		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
+		}
 	}
 	if d := oracle.Diff(a.Canon, b.Canon); len(d) > 0 {
 		return fmt.Errorf("fault-free replays disagree; unstable columns: %s",
@@ -171,6 +178,40 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 	r.report(s.Seqs, a.Report)
 	r.mu.Unlock()
 	return nil
+}
+
+// checkStatuses fails a fault-free run that did not get the recorded response
+// statuses. A service that refuses the replay (an expired token, an unsigned
+// webhook) does nothing under any fault, which would read as a pass.
+func (r *Runner) checkStatuses(res replay.Result) error {
+	if r.AllowStatusChanges {
+		return nil
+	}
+	var lines []string
+	refused, delivery := false, false
+	for _, e := range r.Trace {
+		got, ok := res.Status[e.Seq]
+		if !ok || got == e.Status {
+			continue
+		}
+		refused = refused || got == 401 || got == 403
+		delivery = delivery || e.Kind == trace.Webhook
+		lines = append(lines, fmt.Sprintf("  #%d %s %s: recorded %d, got %d", e.Seq, e.Method, e.Path, e.Status, got))
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	if n := len(lines); n > 10 {
+		lines = append(lines[:10], fmt.Sprintf("  and %d more", n-10))
+	}
+	msg := "the fault-free replay did not get the recorded response statuses, so no fault can be judged:\n" + strings.Join(lines, "\n")
+	if refused {
+		msg += "\nThe service refused a credential. Set \"headers\" in stutter.json to one it accepts, such as {\"Authorization\": \"Bearer ${TEST_TOKEN}\"}, or create the recorded session or token with prepare.seed_file."
+	}
+	if delivery {
+		msg += "\nA webhook delivery ended differently. If the service verifies signatures, set webhooks.signing and webhooks.secret."
+	}
+	return errors.New(msg + "\nOtherwise give the service the env and seed data it had at record time, or record again. If the change is intended (a different build, through -env), pass -allow-status-changes.")
 }
 
 // Check runs one schedule once and compares it with its baseline.
@@ -426,6 +467,9 @@ func (r *Runner) inferIDs(ctx context.Context) error {
 		}
 		if x.ModelMisses > 0 {
 			return fmt.Errorf("the fault-free run diverged from the model (fix the script, or record again): %s", x.MissReason)
+		}
+		if err := r.checkStatuses(x); err != nil {
+			return err
 		}
 	}
 	conn, err := pgx.Connect(ctx, r.Cfg.Env.DSN(r.Cfg.Template))

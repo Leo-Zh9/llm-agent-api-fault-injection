@@ -213,6 +213,7 @@ type WebhookPolicy struct {
 type Result struct {
 	Canon     *oracle.Canon
 	State     *oracle.State
+	Status    map[int]int        // the response status each request ended with
 	Commits   map[int]int        // commit points per request (proxy runs only)
 	BgCommits int                // commits seen while no request was in flight
 	Pending   map[int]PendingObs // resume requests (observation runs only)
@@ -438,6 +439,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		res.Pending = map[int]PendingObs{}
 	}
 	res.Completed = true
+	res.Status = map[int]int{}
 	for _, q := range order {
 		e := bySeq[q]
 		var r response
@@ -523,6 +525,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			res.Pending[q] = PendingObs{Before: c.resume.before != "", After: after != "" && after != c.resume.before}
 		}
 		c.resume = nil
+		res.Status[q] = r.status
 		res.Completed = res.Completed && r.status >= 200 && r.status < 300
 		c.learn(e, r)
 	}

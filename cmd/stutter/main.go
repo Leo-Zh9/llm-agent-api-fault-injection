@@ -149,6 +149,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	tracePath := fs.String("trace", "", "trace file (default: the config's trace)")
 	random := fs.Int("random", 200, "random multi-fault schedules after the single-fault sweep")
 	lanes := fs.Int("lanes", 8, "parallel replays")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	noBarrier := fs.Bool("no-barrier", false, "send concurrent duplicates without the lock barrier")
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=key-ignored)")
 	seed := fs.Int64("seed", 1, "seed")
@@ -166,7 +167,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	must(err)
 	rc := cfg.Replay(env, tpl, extra)
 	rc.Barrier = !*noBarrier
-	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed}
+	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed, AllowStatusChanges: *allow}
 	must(r.CheckStable(ctx))
 	sp := cfg.Space()
 	for _, rule := range cfg.RetryRules {
@@ -238,6 +239,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	out := fs.String("out", "", "output directory (default: hunt/ next to the config)")
 	lanes := fs.Int("lanes", 6, "parallel replays")
 	seed := fs.Int64("seed", 1, "seed")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	noCrash := fs.Bool("no-crash", false, "skip crash-point faults")
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=approval-no-claim)")
 	fs.Parse(args)
@@ -252,7 +254,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	must(cfg.PrepareTemplate(ctx, env, tpl, extra))
 	tr, err := trace.Read(cfg.Path(cfg.Trace))
 	must(err)
-	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed}
+	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed, AllowStatusChanges: *allow}
 	say := func(s string) { fmt.Fprintln(os.Stderr, "hunt:", s) }
 	res, err := hunt.Run(ctx, cfg, r, *out, !*noCrash, say)
 	must(err)
@@ -281,6 +283,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	faultArg := fs.String("fault", "", "faults, e.g. 'lost(#2)', 'concurrent(#1@commit2)' or 'crash(#0@commit3),concurrent(#4)'")
 	envs := fs.String("env", "", "extra env for the service, comma separated")
 	n := fs.Int("n", 1, "runs")
+	allow := fs.Bool("allow-status-changes", false, "accept a fault-free replay whose response statuses differ from the recorded ones")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
 	cfg := load(*cfgPath)
@@ -300,7 +303,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		must(err)
 		faults = append(faults, pf)
 	}
-	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed}
+	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed, AllowStatusChanges: *allow}
 	must(r.CheckStable(ctx))
 	failed := 0
 	normal := r.Normal(replay.Full(tr).Seqs)

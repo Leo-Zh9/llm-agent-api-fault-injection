@@ -25,7 +25,7 @@ bench: pg build trace
 
 # Point stutter at one variant by hand, e.g. make explore BUG=key-after-commit
 explore: pg build trace
-	./bin/stutter explore -config targets/minipay/stutter.json -env BUG=$(BUG)
+	./bin/stutter explore -config targets/minipay/stutter.json -env BUG=$(BUG) -allow-status-changes
 
 # Real targets (needs scripts/fetch-targets.sh first): about 70 minutes.
 hunt: pg build
