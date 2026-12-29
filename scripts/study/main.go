@@ -5,6 +5,9 @@
 //	go run ./scripts/study -mode record         claude-haiku-5-5 under a spend cap
 //	go run ./scripts/study -mode replay         the recorded cassettes, offline
 //
+// Results are written after every trial. An interrupted recording can be
+// started again: replies already in the cassettes are not paid for twice.
+//
 // Run it from the repository root with Postgres up (make pg miniagent).
 package main
 
@@ -37,10 +40,12 @@ const (
 	budgetUSD = 20
 )
 
-var tasks = []struct {
+type task struct {
 	name string
 	bugs []string
-}{
+}
+
+var tasks = []task{
 	{"refund", []string{"approval-no-claim", "claim-before-refund", "receipt-after-refund", "refund-order-total"}},
 	{"support", []string{"chat-no-dedupe", "done-before-run", "reject-ignored", "reject-not-recorded"}},
 	{"inventory", []string{"ship-no-claim", "claim-before-ship", "stock-before-claim", "receipt-after-ship"}},
@@ -57,17 +62,37 @@ const (
 	noBaseline = "no baseline"
 )
 
+var faultArms = []replay.FaultType{replay.Lost, replay.Concurrent, replay.Crash}
+
 type run struct {
-	Arm, Fault, Verdict string
-	Completed           bool
-	Violations          []check.Violation
-	Deviations          []string
-	Seconds             float64
-	Error               string
+	Arm        string            `json:"arm"`
+	Fault      string            `json:"fault"`
+	Verdict    string            `json:"verdict"`
+	Completed  bool              `json:"completed"`
+	Violations []check.Violation `json:"violations,omitempty"`
+	Deviations []string          `json:"model_deviations,omitempty"`
+	// Differs: a faulted run's final state is not the fault-free one.
+	Differs bool    `json:"differs,omitempty"`
+	Seconds float64 `json:"seconds"`
+	Error   string  `json:"error,omitempty"`
 }
 
-// sig is what must repeat for a fault schedule to count as reproducible.
+// record is one line of runs.jsonl.
+type record struct {
+	Task    string `json:"task"`
+	Variant string `json:"variant"`
+	Trial   int    `json:"trial"`
+	run
+}
+
+func (r run) judged() bool { return r.Verdict == correct || r.Verdict == incorrect }
+
+// sig is what must repeat for a fault schedule to count as reproducible, ""
+// for a run without a verdict.
 func (r run) sig() string {
+	if !r.judged() {
+		return ""
+	}
 	s := r.Verdict
 	for _, v := range r.Violations {
 		s += "|" + v.Check + "=" + fmt.Sprint(v.Got)
@@ -95,7 +120,8 @@ type Cell struct {
 	Seconds   float64 `json:"seconds"`
 	// PerTrial is correct/judged in each trial.
 	PerTrial []string `json:"correct_per_trial"`
-	// Stable of Schedules fault schedules had the same verdict in every trial.
+	// Stable of Schedules fault schedules were judged in every trial, with the
+	// same verdict.
 	Stable    int `json:"stable_schedules"`
 	Schedules int `json:"schedules"`
 }
@@ -104,12 +130,15 @@ type Usage struct {
 	Task      string  `json:"task"`
 	Variant   string  `json:"variant"`
 	Trial     int     `json:"trial"`
-	Calls     int     `json:"model_calls"`      // every run's calls
+	Calls     int     `json:"model_calls"`      // without the two observation runs
 	Distinct  int     `json:"distinct_prompts"` // what a recording pays for
 	Bytes     int     `json:"distinct_prompt_bytes"`
 	CostUSD   float64 `json:"cost_usd"`
 	Correct   int     `json:"correct_runs"`
 	WallClock float64 `json:"wall_seconds"`
+	// Unfaulted lists the faults this trial had no runs for: a request does
+	// not admit one, or the observation runs disagreed on its commits.
+	Unfaulted []string `json:"not_faulted,omitempty"`
 }
 
 type Results struct {
@@ -119,6 +148,7 @@ type Results struct {
 	Trials    int     `json:"trials"`
 	BugTrials int     `json:"bug_trials"`
 	Lanes     int     `json:"lanes"`
+	Complete  bool    `json:"complete"` // every trial finished
 	Cells     []*Cell `json:"cells"`
 	Usage     []Usage `json:"usage"`
 }
@@ -148,8 +178,34 @@ func main() {
 	if *mode != "scripted" {
 		res.Model = liveModel
 	}
+	var chosen []string
+	for _, name := range strings.Split(*only, ",") {
+		if !slices.ContainsFunc(tasks, func(t task) bool { return t.name == name }) {
+			log.Fatalf("unknown task %q", name)
+		}
+		chosen = append(chosen, name)
+		for trial := 1; trial <= *trials && *mode == "replay"; trial++ {
+			_, err := os.Stat(cassettePath(*cassettes, name, trial))
+			must(err)
+		}
+	}
+	must(os.MkdirAll(*out, 0o755))
+	runs, err := os.Create(filepath.Join(*out, "runs.jsonl"))
+	must(err)
+	defer runs.Close()
+	// A long or paid study must not lose finished trials to a later failure.
+	save := func(task, variant string, trial int, rs []run) {
+		enc := json.NewEncoder(runs)
+		for _, x := range rs {
+			must(enc.Encode(record{task, variant, trial, x}))
+		}
+		b, err := json.MarshalIndent(res, "", " ")
+		must(err)
+		must(os.WriteFile(filepath.Join(*out, "results.json"), append(b, '\n'), 0o644))
+		must(os.WriteFile(filepath.Join(*out, "RESULTS.md"), []byte(report(res)), 0o644))
+	}
 	for _, task := range tasks {
-		if !slices.Contains(strings.Split(*only, ","), task.name) {
+		if !slices.Contains(chosen, task.name) {
 			continue
 		}
 		variants := []string{""}
@@ -161,18 +217,20 @@ func main() {
 			if bug != "" {
 				n = *bugTrials
 			}
-			study(ctx, env, res, task.name, bug, *mode, *cassettes, n, *lanes)
+			study(ctx, env, res, task.name, bug, *mode, *cassettes, n, *lanes, save)
 		}
 	}
-	must(os.MkdirAll(*out, 0o755))
-	b, err := json.MarshalIndent(res, "", " ")
-	must(err)
-	must(os.WriteFile(filepath.Join(*out, "results.json"), append(b, '\n'), 0o644))
-	must(os.WriteFile(filepath.Join(*out, "RESULTS.md"), []byte(report(res)), 0o644))
+	res.Complete = true
+	save("", "", 0, nil)
 	log.Printf("wrote %s", *out)
 }
 
-func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, cassettes string, trials, lanes int) {
+func cassettePath(dir, task string, trial int) string {
+	return filepath.Join(dir, fmt.Sprintf("%s-%02d.jsonl", task, trial))
+}
+
+func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, cassettes string, trials, lanes int,
+	save func(task, variant string, trial int, rs []run)) {
 	variant := bug
 	if variant == "" {
 		variant = "correct"
@@ -185,10 +243,13 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 		must(err)
 		extra := []string{"BUG=" + bug}
 		serve := extra
-		cassette := filepath.Join(cassettes, fmt.Sprintf("%s-%02d.jsonl", task, trial))
+		cassette := cassettePath(cassettes, task, trial)
 		if mode != "scripted" {
 			abs, err := filepath.Abs(cassette)
 			must(err)
+			if _, err := os.Stat(abs); err == nil && mode == "record" {
+				log.Printf("%s trial %d: continuing the recording in %s", task, trial, cassette)
+			}
 			must(cfg.UseModel(config.Model{Mode: mode, Cassette: abs, BudgetUSD: budgetUSD}))
 			// The reply's free text is the model's, not the app's.
 			cfg.Ignore = append(cfg.Ignore, "chat_requests.response.reply")
@@ -200,6 +261,9 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 		tr, err := trace.Read(cfg.Path(cfg.Trace))
 		must(err)
 		r := &explore.Runner{Cfg: cfg.Replay(env, tpl, serve), Trace: tr, Lanes: lanes, Seed: int64(trial)}
+		// A client that gives up on a busy machine would look like a failure
+		// of the app.
+		r.Cfg.RequestTimeout = max(r.Cfg.RequestTimeout, time.Minute)
 
 		u := Usage{Task: task, Variant: variant, Trial: trial}
 		prompts := map[string]int{}
@@ -221,16 +285,19 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 			cs, err = r.CrashFaults(ctx, cfg.KeyHeader)
 		}
 		if !usable(base) {
-			for _, arm := range []replay.FaultType{replay.Lost, replay.Concurrent, replay.Crash} {
+			for _, arm := range faultArms {
 				runs = append(runs, judge(string(arm), "not run", replay.Result{}, base))
 			}
 		} else if err != nil {
 			log.Printf("%s %s trial %d: no faulted runs: %v", task, variant, trial, err)
-			runs = append(runs, run{Arm: "lost", Fault: "observation", Verdict: failed, Error: err.Error()})
+			for _, arm := range faultArms {
+				runs = append(runs, run{Arm: string(arm), Fault: "not run", Verdict: failed, Error: "observation: " + err.Error()})
+			}
 		} else {
 			sp := cfg.Space()
 			sp.Pending = cs.Pending
 			faults := append(replay.Faults(tr, sp), cs.Faults...)
+			u.Unfaulted = unfaulted(tr, faults)
 			faulted := make([]replay.Result, len(faults))
 			r.Parallel(len(faults), func(i int) explore.Outcome {
 				faulted[i] = replay.Run(ctx, r.Cfg, tr, replay.Full(tr, faults[i]), r.Seed+int64(i))
@@ -256,21 +323,28 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 			if x.modelFailure() {
 				modelFailed[x.Arm] = true
 			}
-			if x.Verdict != noBaseline {
+			if x.Fault != "not run" {
 				sigs[x.Arm][x.Fault] = append(sigs[x.Arm][x.Fault], x.sig())
+			}
+			if x.Error != "" {
+				log.Printf("%s %s trial %d: %s: %s", task, variant, trial, x.Fault, x.Error)
 			}
 			t := tally[x.Arm]
 			if x.Verdict == correct {
 				t[0]++
 				u.Correct++
 			}
-			if x.Verdict == correct || x.Verdict == incorrect {
+			if x.judged() {
 				t[1]++
 			}
 			tally[x.Arm] = t
 		}
-		for arm, t := range tally {
-			seen[arm].PerTrial = append(seen[arm].PerTrial, fmt.Sprintf("%d/%d", t[0], t[1]))
+		for arm, c := range seen {
+			for len(c.PerTrial) < trial-1 {
+				c.PerTrial = append(c.PerTrial, "0/0") // trials without a run of this arm
+			}
+			c.PerTrial = append(c.PerTrial, fmt.Sprintf("%d/%d", tally[arm][0], tally[arm][1]))
+			c.Stable, c.Schedules = stable(sigs[arm], trial)
 		}
 		for arm := range modelFailed {
 			seen[arm].Model++ // trials, not runs
@@ -280,20 +354,35 @@ func study(ctx context.Context, env *pgenv.Env, res *Results, task, bug, mode, c
 			u.Bytes += n
 		}
 		if mode != "scripted" {
-			u.Distinct, u.CostUSD = recorded(cassette)
+			u.Distinct, u.Bytes, u.CostUSD = recorded(cassette)
 		}
 		u.WallClock = time.Since(start).Seconds()
 		res.Usage = append(res.Usage, u)
+		save(task, variant, trial, runs)
 		log.Printf("%s %s trial %d: %d of %d runs correct, %.0fs %s", task, variant, trial, u.Correct, len(runs), u.WallClock, summary(cfg))
 	}
-	for arm, c := range seen {
-		for _, s := range sigs[arm] {
-			c.Schedules++
-			if len(s) == trials && len(slices.Compact(slices.Clone(s))) == 1 {
-				c.Stable++
+}
+
+// stable counts the schedules judged in every trial with the same outcome.
+func stable(sigs map[string][]string, trials int) (same, all int) {
+	for _, s := range sigs {
+		if len(s) == trials && s[0] != "" && len(slices.Compact(slices.Clone(s))) == 1 {
+			same++
+		}
+	}
+	return same, len(sigs)
+}
+
+// unfaulted names every fault type and request that faults has nothing for.
+func unfaulted(tr []trace.Entry, faults []replay.Fault) (out []string) {
+	for _, e := range tr {
+		for _, t := range faultArms {
+			if !slices.ContainsFunc(faults, func(f replay.Fault) bool { return f.Type == t && f.Seq == e.Seq }) {
+				out = append(out, fmt.Sprintf("%s(#%d)", t, e.Seq))
 			}
 		}
 	}
+	return out
 }
 
 func summary(cfg *config.Config) string {
@@ -303,25 +392,28 @@ func summary(cfg *config.Config) string {
 	return ""
 }
 
-// recorded is the size and price of a trial's cassette.
-func recorded(path string) (n int, usd float64) {
+// recorded is a trial's cassette: its replies, the size of their requests and
+// their price.
+func recorded(path string) (n, size int, usd float64) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
 	defer f.Close()
 	s := bufio.NewScanner(f)
 	s.Buffer(nil, 32<<20)
 	for s.Scan() {
 		var e struct {
-			Cost float64 `json:"cost_usd"`
+			Cost    float64         `json:"cost_usd"`
+			Request json.RawMessage `json:"request"`
 		}
 		if json.Unmarshal(s.Bytes(), &e) == nil {
 			n++
+			size += len(e.Request)
 			usd += e.Cost
 		}
 	}
-	return n, usd
+	return n, size, usd
 }
 
 // usable: the run reached a final state that others can be compared with.
@@ -329,7 +421,7 @@ func usable(x replay.Result) bool { return x.Err == nil && x.ModelMisses == 0 }
 
 // modelFailure: the run's model made a wrong tool choice.
 func (r run) modelFailure() bool {
-	return (r.Verdict == correct || r.Verdict == incorrect) && (len(r.Deviations) > 0 ||
+	return r.judged() && (len(r.Deviations) > 0 ||
 		slices.ContainsFunc(r.Violations, func(v check.Violation) bool { return v.Source == check.FromModel }))
 }
 
@@ -356,7 +448,7 @@ func judge(arm, fault string, x, base replay.Result) run {
 		o.Violations = base.Report.Faulted(x.Report)
 		same = len(oracle.Diff(base.Canon, x.Canon)) == 0
 	}
-	o.Verdict = correct
+	o.Verdict, o.Differs = correct, !same
 	if !x.Completed || len(o.Violations) > 0 || !same {
 		o.Verdict = incorrect
 	}
@@ -419,7 +511,14 @@ func report(r *Results) string {
 	if r.Mode != "scripted" {
 		title = r.Model + ", " + r.Mode + " mode"
 	}
-	fmt.Fprintf(&b, "# Study results: %s\n\nGenerated %s by `go run ./scripts/study -mode %s`: %d trials of each correct app, %d of each seeded bug, %d parallel runs. Protocol: [PROTOCOL.md](../../PROTOCOL.md).\n\n", title, r.When, r.Mode, r.Trials, r.BugTrials, r.Lanes)
+	bugs := ""
+	if r.Mode == "scripted" {
+		bugs = fmt.Sprintf(" %d of each seeded bug,", r.BugTrials)
+	}
+	fmt.Fprintf(&b, "# Study results: %s\n\nGenerated %s by `go run ./scripts/study -mode %s`: %d trials of each correct app,%s %d parallel runs. Protocol: [PROTOCOL.md](../../PROTOCOL.md).\n\n", title, r.When, r.Mode, r.Trials, bugs, r.Lanes)
+	if !r.Complete {
+		fmt.Fprintf(&b, "**Incomplete:** the study stopped or is still running. Trials finished: %d.\n\n", len(r.Usage))
+	}
 	if r.Mode == "scripted" {
 		b.WriteString("These are scripted-mode results. The model's choices are fixed, so they measure the apps and the harness and say nothing about how any model behaves.\n\n")
 	}
@@ -432,21 +531,41 @@ func report(r *Results) string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %d/%d | %s | %d | %d | %d | %d | %d / %d / %d / %d | %s | %d/%d |\n", c.Task, c.Variant, c.Arm,
 			c.Completed, c.Judged, wilson(c.Correct, c.Judged), c.Duplicate, c.Missing, c.Wrong, c.Model, c.NotFired, c.Diverged, c.Errors, c.Unmatched, per, c.Stable, c.Schedules)
 	}
-	b.WriteString("\nFor the faulted arms, \"final state correct\" is recovery success.\n\n## Model calls per trial, correct variant\n\n")
-	b.WriteString("| Task | Calls in all runs | Distinct prompts | Bytes of the distinct prompts | Model cost per correct run | Wall seconds per trial (median, range) |\n|---|---|---|---|---|---|\n")
+	b.WriteString("\nFor the faulted arms, \"final state correct\" is recovery success. A stable schedule was judged in every trial, with the same verdict.\n")
+	if r.Mode == "record" {
+		b.WriteString("A repeated request is answered from the cassette at once, so the faulted arms' times leave out most of the model's latency.\n")
+	}
+	var skipped []string
+	for _, u := range r.Usage {
+		if len(u.Unfaulted) > 0 {
+			skipped = append(skipped, fmt.Sprintf("- %s %s trial %d: %s", u.Task, u.Variant, u.Trial, strings.Join(u.Unfaulted, ", ")))
+		}
+	}
+	if len(skipped) > 0 {
+		fmt.Fprintf(&b, "\nFaults with no runs, because the request does not admit them or two observation runs disagreed on its commits:\n\n%s\n", strings.Join(skipped, "\n"))
+	}
+	b.WriteString("\n## Model calls per trial, correct variant\n\n")
+	b.WriteString("| Task | Calls, without the two observation runs | Distinct prompts | Bytes of the distinct prompts | Model cost per correct run | Wall seconds per trial (median, range) |\n|---|---|---|---|---|---|\n")
 	for _, t := range tasks {
 		var calls, distinct, size, cost, wall []float64
 		for _, u := range r.Usage {
 			if u.Task == t.name && u.Variant == "correct" {
 				calls, distinct, size = append(calls, float64(u.Calls)), append(distinct, float64(u.Distinct)), append(size, float64(u.Bytes))
-				cost, wall = append(cost, u.CostUSD/max(1, float64(u.Correct))), append(wall, u.WallClock)
+				wall = append(wall, u.WallClock)
+				if u.Correct > 0 {
+					cost = append(cost, u.CostUSD/float64(u.Correct))
+				}
 			}
 		}
 		if len(calls) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "| %s | %.0f | %.0f | %.0f | $%.5f | %.0f (%.0f-%.0f) |\n", t.name, median(calls), median(distinct), median(size),
-			median(cost), median(wall), slices.Min(wall), slices.Max(wall))
+		per := "none correct"
+		if len(cost) > 0 {
+			per = fmt.Sprintf("$%.5f", median(cost))
+		}
+		fmt.Fprintf(&b, "| %s | %.0f | %.0f | %.0f | %s | %.0f (%.0f-%.0f) |\n", t.name, median(calls), median(distinct), median(size),
+			per, median(wall), slices.Min(wall), slices.Max(wall))
 	}
 	return b.String()
 }
