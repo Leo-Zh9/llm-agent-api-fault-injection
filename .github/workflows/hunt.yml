@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - { target: open-saas, repo: wasp-lang/open-saas, node: "26" }
-          - { target: open-saas-pr802, repo: wasp-lang/open-saas, node: "26", pr: 802, ref: refs/pull/802/head }
+          - { target: open-saas-pr802, repo: wasp-lang/open-saas, node: "26", pr: 802, ref: refs/pull/802/merge }
           - { target: react-starter-kit, repo: kriasoft/react-starter-kit, node: "24" }
           - { target: saas-starter, repo: nextjs/saas-starter, node: "24" }
           - { target: boxyhq, repo: boxyhq/saas-starter-kit, node: "24" }

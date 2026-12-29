@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:-hunt-results}
 KEY=${STUTTER_FINDINGS_KEY:-$HOME/.stutter/findings-key.pem}
-REPO=${STUTTER_REPO:-Leo-Zh9/stutter}
+# gh fills {owner}/{repo} in from this clone's remote, so a rename does not break it.
+REPO=${STUTTER_REPO:-'{owner}/{repo}'}
 [ -f "$KEY" ] || { echo "no private key at $KEY" >&2; exit 1; }
 umask 077
 mkdir -p "$OUT"

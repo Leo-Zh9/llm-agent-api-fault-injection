@@ -23,7 +23,9 @@ seen() {
 }
 
 if [ -n "${PR:-}" ]; then
-  state=$(gh api "repos/$REPO/pulls/$PR" --jq .state)
+  # A PR is tested as GitHub's merge of it into the current base branch.
+  read -r state mergeable <<<"$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.state) \(.mergeable)"')"
+  [ "$mergeable" != false ] || state="$state but conflicts with its base"
   if [ "$state" != open ]; then
     row "$REPO#$PR" - - - "PR $state, not run"
     out action skip
@@ -39,7 +41,7 @@ if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 dir=${TARGET%-pr*}
-code=$(git rev-parse HEAD:cmd HEAD:internal HEAD:go.mod HEAD:go.sum HEAD:scripts/hunt HEAD:scripts/bootstrap.sh \
+code=$(git rev-parse HEAD:cmd HEAD:internal HEAD:go.mod HEAD:go.sum HEAD:scripts/hunt/target.sh HEAD:scripts/bootstrap.sh \
   HEAD:scripts/pgcrypto-shim "HEAD:targets/$dir" HEAD:targets/stripe HEAD:.github/workflows/hunt.yml | sha1sum | cut -c1-12)
 checked=checked-$TARGET-${sha:0:12}-$code
 broken=broken-$TARGET-${sha:0:12}-$code-$(date -u +%Y%m%d)

@@ -14,7 +14,7 @@
 
 "Passed" plus "failed" can be less than "schedules run": some crash points never fire, or give a different result on the second try, and are counted as neither.
 
-**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine. Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh).
+**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) merged into main, while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine. Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh).
 
 open-saas reads subscriptions back from Stripe while handling a webhook. The harness points the Stripe client at [a local stand-in](../targets/open-saas/fake-stripe.mjs) that answers with the final state of every subscription, so it says nothing about races between two of those reads.
 
