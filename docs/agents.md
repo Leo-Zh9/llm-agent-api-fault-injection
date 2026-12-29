@@ -4,7 +4,7 @@ Agent mode tests LLM agent apps: services whose requests run a LangGraph graph t
 
 ## Why agents need this
 
-LangGraph runs a node again from its start when a run resumes after an approval or a crash ([durable execution](https://docs.langchain.com/oss/python/durable-execution)). By default (`"async"` durability) it writes a step's checkpoint in the background while the next step runs. So a tool can commit its change before the checkpoint that records it is saved. Whether that is safe depends on the app's code. LangGraph's behaviour is documented and reported upstream ([#8039](https://github.com/langchain-ai/langgraph/issues/8039), [#9185](https://github.com/langchain-ai/langgraph/issues/9185)). Agent mode tests the app built on it.
+LangGraph runs a node again from its start when a run resumes after an approval or a crash ([interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts), [persistence](https://docs.langchain.com/oss/python/langgraph/persistence)). By default (`"async"` durability) it writes a step's checkpoint in the background while the next step runs. So a tool can commit its change before the checkpoint that records it is saved. Whether that is safe depends on the app's code. LangGraph's behaviour is documented and reported upstream ([#8039](https://github.com/langchain-ai/langgraph/issues/8039), [#9185](https://github.com/langchain-ai/langgraph/issues/9185)). Agent mode tests the app built on it.
 
 ## The scripted model
 
