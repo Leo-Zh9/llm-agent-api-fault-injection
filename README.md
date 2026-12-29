@@ -1,4 +1,4 @@
-# Service Fault Replay
+# LLM Agent & API Fault-Injection Engine
 
 stutter finds retry bugs in HTTP services backed by PostgreSQL: double charges, webhooks applied twice or out of order, and work lost when a process dies between two commits. Its [agent mode](docs/agents.md) does the same for LLM agent apps: a refund an agent issues twice when an approval is double-clicked, or never when the process dies after the approval.
 
@@ -29,11 +29,11 @@ Found but not reported by me:
 - **better-auth:** two more of its four causes were already reported by others ([#12255](https://github.com/better-auth/better-auth/issues/12255), [#10534](https://github.com/better-auth/better-auth/issues/10534)).
 - **nextjs/saas-starter:** the ordering bug is already fixed by another contributor's open PR [#300](https://github.com/nextjs/saas-starter/pull/300).
 
-To try the recorded runs yourself, [Break the webhook](https://leo-zh9.github.io/stutter/) lets you reorder, redeliver or crash the events and shows the database stutter got back for each one.
+To try the recorded runs yourself, [Break the webhook](https://leo-zh9.github.io/llm-agent-api-fault-injection/) lets you reorder, redeliver or crash the events and shows the database stutter got back for each one.
 
 ### Blind hunts
 
-The targets were picked by a fixed GitHub search and pass/fail criteria, both frozen in commit [`c7ee40d`](https://github.com/Leo-Zh9/stutter/blob/c7ee40d/docs/evidence/blind-protocol.md) before any target was chosen. A screener judged the [search results](docs/evidence/blind-screen.md) in star order and published pass or fail only. The hunter got a repository name and a pinned commit, configured it from its docs and schema, ran the frozen Stripe workload, and pushed the results before reading any handler code. 29 repositories were judged and 3 passed. Full results, deviations and the claim: [docs/evidence/blind-results.md](docs/evidence/blind-results.md).
+The targets were picked by a fixed GitHub search and pass/fail criteria, both frozen in commit [`c7ee40d`](https://github.com/Leo-Zh9/llm-agent-api-fault-injection/blob/c7ee40d/docs/evidence/blind-protocol.md) before any target was chosen. A screener judged the [search results](docs/evidence/blind-screen.md) in star order and published pass or fail only. The hunter got a repository name and a pinned commit, configured it from its docs and schema, ran the frozen Stripe workload, and pushed the results before reading any handler code. 29 repositories were judged and 3 passed. Full results, deviations and the claim: [docs/evidence/blind-results.md](docs/evidence/blind-results.md).
 
 | Target | Result |
 |---|---|
