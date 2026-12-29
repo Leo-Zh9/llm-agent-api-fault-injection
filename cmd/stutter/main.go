@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -137,8 +138,8 @@ func record(ctx context.Context, root string, args []string) {
 	err = cmd.Run()
 	// Waits for replies still being paid for.
 	proc.Stop()
-	modelErr := modelDone()
 	env.Drop(ctx, db)
+	modelErr := modelDone()
 	if modelErr != nil && cfg.Proxy() != nil {
 		fail("model: " + modelErr.Error())
 	}
@@ -147,10 +148,10 @@ func record(ctx context.Context, root string, args []string) {
 	}
 	must(err)
 	entries := rec.Entries()
-	must(trace.Write(*out, entries))
 	if len(entries) == 0 {
 		fail("the workload sent nothing through the proxy; have it use {proxy} as the service's base URL")
 	}
+	must(trace.Write(*out, entries))
 	fmt.Printf("recorded %d requests to %s\n", len(entries), *out)
 }
 
@@ -220,12 +221,13 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	fmt.Printf("run %d of %d changed the final state; shrinking\n", idx+1, len(scheds))
 	min, st := r.Shrink(ctx, outs[idx].Schedule, 3)
 	fmt.Printf("shrunk %d -> %d elements (%d candidates)\n\n", st.ElementsBefore, st.ElementsAfter, st.Candidates)
+	red := hunt.Redactor(cfg, tr)
 	for _, l := range bench.Describe(tr, min, cfg.KeyHeader) {
-		fmt.Println("  " + l)
+		fmt.Println("  " + red.Line(l))
 	}
 	fmt.Println()
 	for _, d := range r.Check(ctx, min, *seed).Diff {
-		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
+		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, red.Line(d.Row))
 	}
 	must(r.ModelErr())
 	exit(1)
@@ -276,6 +278,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	say := func(s string) { fmt.Fprintln(os.Stderr, "hunt:", s) }
 	res, err := hunt.Run(ctx, cfg, r, *out, !*noCrash, say)
 	must(err)
+	red := hunt.Redactor(cfg, tr)
 	for i := range res.Findings {
 		if needsProxy(res.Findings[i].Minimal) {
 			res.Findings[i].CurlRepro = -1 // a crash point or a held commit cannot be reproduced with curl
@@ -284,7 +287,14 @@ func huntCmd(ctx context.Context, root string, args []string) {
 		}
 		say(fmt.Sprintf("finding %d: running repro.sh 10 times", i+1))
 		n, diverged, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
+		if errors.Is(err, hunt.ErrScript) {
+			// The finding stands on its replays; losing the report over this would hide it.
+			res.Findings[i].CurlError = red.Line(err.Error())
+			say(res.Findings[i].CurlError)
+			err = nil
+		}
 		must(err)
+		must(hunt.NoteTrials(res.Findings[i].Dir, n, diverged, 10, res.Findings[i].CurlError != ""))
 		res.Findings[i].CurlRepro, res.Findings[i].CurlDiverged = n, diverged
 		res.Findings[i].Dir, _ = filepath.Rel(*out, res.Findings[i].Dir)
 	}
@@ -338,6 +348,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		failed++
 		fmt.Println("fault-free run: " + v.String())
 	}
+	red := hunt.Redactor(cfg, tr)
 	for i := 0; i < *n; i++ {
 		o := r.Check(ctx, replay.Full(tr, faults...), *seed+int64(i))
 		if o.Err != "" {
@@ -361,7 +372,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			fmt.Println("  " + v.String())
 		}
 		for _, d := range o.Diff {
-			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
+			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, red.Line(d.Row))
 		}
 	}
 	if failed > 0 {

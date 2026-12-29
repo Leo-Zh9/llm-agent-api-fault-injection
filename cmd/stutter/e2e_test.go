@@ -69,7 +69,16 @@ done
 	}
 	stutter(0, "record", "--", "sh", "workload.sh", "{proxy}")
 
-	stutter(1, "hunt", "-env", "BUG=1")
+	log := stutter(1, "hunt", "-env", "BUG=1")
+	if strings.Contains(log, "test-token") {
+		t.Errorf("the hunt printed the recorded token:\n%s", log)
+	}
+	filepath.WalkDir(filepath.Join(project, "hunt"), func(p string, d os.DirEntry, err error) error {
+		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "test-token") && !strings.HasSuffix(p, ".credentials") {
+			t.Errorf("%s holds the recorded token", p)
+		}
+		return nil
+	})
 	var res hunt.Result
 	b, err := os.ReadFile(filepath.Join(project, "hunt", "results.json"))
 	if err != nil {
@@ -115,9 +124,33 @@ done
 		}
 	}
 
+	// No verdict is not a pass.
+	if out := stutter(2, "check", "-fault", "crash(#0@commit99)"); !strings.Contains(out, "not a pass") {
+		t.Errorf("a fault that never fired: %s", out)
+	}
+	stutter(2, "check")
+	stutter(0, "check", "-fault", "lost(#0)")
+
 	stutter(0, "hunt")
 	if left, _ := filepath.Glob(filepath.Join(project, "hunt", "finding-*")); len(left) > 0 {
 		t.Errorf("findings of the earlier run are still there: %v", left)
+	}
+
+	// A service that writes to some other database passes every fault.
+	other := "r_e2e_other"
+	if err := env.CreateTemplate(ctx, other, "CREATE TABLE wallets (id text PRIMARY KEY, balance int NOT NULL); CREATE TABLE keys (key text PRIMARY KEY);"); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Drop(ctx, other)
+	conf, err := os.ReadFile(filepath.Join(project, "stutter.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("other.json", strings.ReplaceAll(string(conf), "{DATABASE_URL}", env.URL(other)), 0o644)
+	for _, cmd := range []string{"hunt", "explore"} {
+		if out := stutter(2, cmd, "-config", "other.json"); !strings.Contains(out, "changed nothing in the database") {
+			t.Errorf("%s of a service on another database: %s", cmd, out)
+		}
 	}
 
 	tr, err := os.ReadFile(filepath.Join(project, "trace.jsonl"))
