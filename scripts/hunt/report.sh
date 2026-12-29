@@ -10,17 +10,23 @@ openssl smime -encrypt -binary -aes-256-cbc -outform DER \
   -in "$RESULT/findings.tgz" -out "$RESULT/findings.tgz.enc" .github/findings-cert.pem
 rm "$RESULT/findings.tgz"
 
-# status.json was written next to third-party code: accept only these shapes.
-if ! line=$(jq -er 'select((.state == "ok" or .state == "broken") and (.stage | test("^[a-z]{1,12}$"))
-    and ([.schedules, .passed, .failed] | all(type == "number" and . >= 0 and . == floor)))
-    | "\(.state) \(.stage) \(.schedules) \(.passed) \(.failed)"' "$RESULT/status.json" 2>/dev/null); then
-  line="broken unknown 0 0 0"
+# status.json was written next to third-party code: accept only these shapes,
+# and "ok" only if something was judged.
+if ! line=$(jq -er 'select((.state == "broken" or (.state == "ok" and .stage == "done" and .passed + .failed > 0))
+    and (.stage | test("^[a-z]{1,12}$"))
+    and ([.schedules, .passed, .failed, .unstable] | all(type == "number" and . >= 0 and . < 100000 and . == floor)))
+    | "\(.state) \(.stage) \(.schedules) \(.passed) \(.failed) \(.unstable)"' "$RESULT/status.json" 2>/dev/null); then
+  line="broken unknown 0 0 0 0"
 fi
-read -r state stage schedules passed failed <<<"$line"
+read -r state stage schedules passed failed unstable <<<"$line"
+# Only stage names that target.sh has are printed.
+grep -qE "^ *(stage |STAGE=)$stage( |\$)" scripts/hunt/target.sh || stage=unknown
 
 if [ "$state" = ok ]; then
   result=pass
   [ "$failed" = 0 ] || result=fail
+  echo "result=$result" >>"$GITHUB_OUTPUT"
+  [ "$unstable" = 0 ] || result="$result, $unstable unstable"
 else
   result="BROKEN (at $stage)"
   passed=- failed=-

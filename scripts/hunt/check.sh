@@ -15,16 +15,30 @@ row() { # upstream schedules passed failed result
   } >>"$GITHUB_STEP_SUMMARY"
   echo "$TARGET $1 schedules=$2 passed=$3 failed=$4 $5"
 }
-# Unexpired artifacts of that name made by this repository, not by a fork.
+# The run that left an unexpired artifact of that name in this repository, not
+# in a fork. Only a number counts: on an error gh prints the reply instead.
 seen() {
-  gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq \
-    '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty' ||
+  local id
+  id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq \
+    '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty') ||
     echo "::warning::could not list artifacts, running anyway" >&2
+  [[ ! $id =~ ^[0-9]+$ ]] || echo "$id"
 }
 
 if [ -n "${PR:-}" ]; then
   # A PR is tested as GitHub's merge of it into the current base branch.
-  read -r state mergeable <<<"$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.state) \(.mergeable)"')"
+  # Asking makes GitHub redo that merge; mergeable is null until it is done.
+  for _ in 1 2 3 4 5 6; do
+    pr=$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.state) \(.mergeable)"') || pr="unknown null"
+    [[ $pr == "open null" || $pr == unknown* ]] || break
+    sleep 10
+  done
+  read -r state mergeable <<<"$pr"
+  if [[ $pr == "open null" || $state == unknown ]]; then
+    row "$REPO#$PR" 0 - - "BROKEN (could not read the PR)"
+    out action broken
+    exit 0
+  fi
   [ "$mergeable" != false ] || state="$state but conflicts with its base"
   if [ "$state" != open ]; then
     row "$REPO#$PR" - - - "PR $state, not run"
@@ -41,8 +55,8 @@ if ! [[ $sha =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 dir=${TARGET%-pr*}
-code=$(git rev-parse HEAD:cmd HEAD:internal HEAD:go.mod HEAD:go.sum HEAD:scripts/hunt/target.sh HEAD:scripts/bootstrap.sh \
-  HEAD:scripts/pgcrypto-shim "HEAD:targets/$dir" HEAD:targets/stripe HEAD:.github/workflows/hunt.yml | sha1sum | cut -c1-12)
+code=$(git rev-parse HEAD:cmd HEAD:internal HEAD:go.mod HEAD:go.sum HEAD:scripts/hunt HEAD:scripts/bootstrap.sh \
+  HEAD:scripts/pgcrypto-shim "HEAD:targets/$dir" HEAD:targets/stripe HEAD:.github/workflows/hunt.yml HEAD:.github/findings-cert.pem | sha1sum | cut -c1-12)
 checked=checked-$TARGET-${sha:0:12}-$code
 broken=broken-$TARGET-${sha:0:12}-$code-$(date -u +%Y%m%d)
 
@@ -51,12 +65,14 @@ out checked "$checked"
 out broken "$broken"
 
 if [ "${FORCE:-}" != true ]; then
-  run=$(seen "$checked")
-  if [ -n "$run" ]; then
-    row "$REPO@${sha:0:12}" - - - "unchanged, checked in run $run"
-    out action skip
-    exit 0
-  fi
+  for result in fail pass; do
+    run=$(seen "$checked-$result")
+    if [ -n "$run" ]; then
+      row "$REPO@${sha:0:12}" - - - "unchanged, $result in run $run"
+      out action skip
+      exit 0
+    fi
+  done
   # A broken harness is retried once a day, and stays red until it works.
   run=$(seen "$broken")
   if [ -n "$run" ]; then

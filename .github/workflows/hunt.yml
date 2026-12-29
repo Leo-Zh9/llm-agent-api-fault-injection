@@ -83,7 +83,8 @@ jobs:
       - if: steps.check.outputs.action == 'run'
         uses: actions/upload-artifact@v4
         with:
-          name: findings-${{ matrix.target }}
+          # Kept apart so that a broken run does not bury the last real result.
+          name: ${{ steps.report.outputs.state == 'ok' && 'findings' || 'broken-log' }}-${{ matrix.target }}
           path: ${{ runner.temp }}/result/findings.tgz.enc
           if-no-files-found: error
           retention-days: 90
@@ -91,7 +92,7 @@ jobs:
         name: Remember this pair
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.check.outputs.checked }}
+          name: ${{ steps.check.outputs.checked }}-${{ steps.report.outputs.result }}
           path: ${{ runner.temp }}/result/marker.txt
           retention-days: 90
       - if: steps.report.outputs.state == 'broken'

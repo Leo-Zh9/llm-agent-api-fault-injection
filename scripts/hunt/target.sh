@@ -13,11 +13,11 @@ ROOT=$PWD
 mkdir -p "$OUT"
 exec >"$OUT/run.log" 2>&1
 
-status() { # state schedules passed failed
-  printf '{"state":"%s","stage":"%s","schedules":%d,"passed":%d,"failed":%d}\n' "$1" "$STAGE" "$2" "$3" "$4" >"$OUT/status.json"
+status() { # state schedules passed failed unstable
+  printf '{"state":"%s","stage":"%s","schedules":%d,"passed":%d,"failed":%d,"unstable":%d}\n' "$1" "$STAGE" "$2" "$3" "$4" "$5" >"$OUT/status.json"
 }
 # A run counts as broken until the last line says otherwise.
-stage() { STAGE=$1; status broken 0 0 0; echo "== $STAGE $(date -u +%T)"; }
+stage() { STAGE=$1; status broken 0 0 0 0; echo "== $STAGE $(date -u +%T)"; }
 
 export NEXT_TELEMETRY_DISABLED=1 CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1 WASP_TELEMETRY_DISABLE=1 WRANGLER_SEND_METRICS=false
 export NPM_CONFIG_PREFIX="$HOME/.npm-global"
@@ -181,6 +181,10 @@ R=$OUT/hunt/results.json
 schedules=$(jq '.single_fault_schedules' "$R")
 fired=$(jq '[.by_fault_type[].n_fired] | add // 0' "$R")
 failed=$(jq '[.by_fault_type[].failed] | add // 0' "$R")
+# Ended differently on the second run, or asked something not recorded.
+unstable=$(jq '[.by_fault_type[] | (.nondetermined // 0) + (.diverged // 0)] | add // 0' "$R")
 [ "$fired" -gt 0 ]
+# Exit 0 means no finding: a count that disagrees is a harness bug, not a pass.
+[ $((failed > 0)) = "$code" ]
 STAGE=done
-status ok "$schedules" $((fired - failed)) "$failed"
+status ok "$schedules" $((fired - failed)) "$failed" "$unstable"
