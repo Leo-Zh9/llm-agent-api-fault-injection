@@ -93,4 +93,4 @@ STUTTER_MODEL_MODE=record ./bin/stutter hunt -config $C -out .targets/claude-hun
 ./bin/stutter hunt -config $C -out .targets/claude-hunt-offline
 ```
 
-Each command prints what was forwarded and the ledger's total. The cap is the total of the ledger (`~/.stutter/spend.jsonl`, or `STUTTER_SPEND_LEDGER`) across all runs, not per command. To record again from scratch, delete the cassette. How requests are matched and what the limits are: [agents.md](agents.md#recorded-claude-replies).
+Each command ends by printing what was forwarded and the ledger's total. The cap is the total of the ledger (`~/.stutter/spend.jsonl`, or `STUTTER_SPEND_LEDGER`) across all runs, not per command. To record again from scratch, delete the cassette. How requests are matched and what the limits are: [agents.md](agents.md#recorded-claude-replies).

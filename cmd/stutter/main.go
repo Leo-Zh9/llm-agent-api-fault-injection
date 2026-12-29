@@ -19,6 +19,7 @@ import (
 	"github.com/Leo-Zh9/stutter/internal/config"
 	"github.com/Leo-Zh9/stutter/internal/explore"
 	"github.com/Leo-Zh9/stutter/internal/hunt"
+	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
 	"github.com/Leo-Zh9/stutter/internal/replay"
 	"github.com/Leo-Zh9/stutter/internal/target"
@@ -64,6 +65,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	exit(0)
 }
 
 func splitEnv(s string) []string {
@@ -83,8 +85,7 @@ func record(ctx context.Context, root string, args []string) {
 	if len(workload) == 0 {
 		fail("record needs a workload command after --")
 	}
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *out == "" {
 		*out = cfg.Path(cfg.Trace)
 	}
@@ -123,7 +124,6 @@ func record(ctx context.Context, root string, args []string) {
 	// Waits for replies still being paid for.
 	proc.Stop()
 	modelErr := modelDone()
-	modelSummary(cfg)
 	if modelErr != nil && cfg.Proxy() != nil {
 		fail("model: " + modelErr.Error())
 	}
@@ -146,8 +146,7 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=key-ignored)")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *tracePath == "" {
 		*tracePath = cfg.Path(cfg.Trace)
 	}
@@ -162,7 +161,6 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	rc.Barrier = !*noBarrier
 	r := &explore.Runner{Cfg: rc, Trace: tr, Lanes: *lanes, Seed: *seed}
 	must(r.CheckStable(ctx))
-	defer modelSummary(cfg)
 	sp := cfg.Space()
 	for _, rule := range cfg.RetryRules {
 		if rule.Resume != nil { // approvals are faulted only where an interrupt was observed pending
@@ -193,7 +191,6 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 		fmt.Printf("no fault changed the final state in %d runs (%d fired, %d did not fire, %d diverged)\n", len(outs), fired, len(outs)-fired-diverged, diverged)
 		return
 	}
-	modelSummary(cfg)
 	fmt.Printf("run %d of %d changed the final state; shrinking\n", idx+1, len(scheds))
 	min, st := r.Shrink(ctx, outs[idx].Schedule, 3)
 	fmt.Printf("shrunk %d -> %d elements (%d candidates)\n\n", st.ElementsBefore, st.ElementsAfter, st.Candidates)
@@ -204,7 +201,8 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	for _, d := range r.Check(ctx, min, *seed).Diff {
 		fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 	}
-	os.Exit(1)
+	must(r.ModelErr())
+	exit(1)
 }
 
 func benchCmd(ctx context.Context, root string, args []string) {
@@ -216,8 +214,7 @@ func benchCmd(ctx context.Context, root string, args []string) {
 	trials := fs.Int("trials", 100, "trials per arm in the barrier experiment")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	res, err := bench.Run(ctx, bench.Config{
 		Root: root, Target: cfg, Lanes: *lanes, Random: *random,
 		Trials: *trials, Seed: *seed, OutDir: *out,
@@ -238,8 +235,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	envs := fs.String("env", "", "extra env for the service, comma separated (e.g. BUG=approval-no-claim)")
 	fs.Parse(args)
 	extra := splitEnv(*envs)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	if *out == "" {
 		*out = cfg.Path("hunt")
 	}
@@ -252,7 +248,6 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: *lanes, Seed: *seed}
 	say := func(s string) { fmt.Fprintln(os.Stderr, "hunt:", s) }
 	res, err := hunt.Run(ctx, cfg, r, *out, !*noCrash, say)
-	modelSummary(cfg)
 	must(err)
 	for i := range res.Findings {
 		if needsProxy(res.Findings[i].Minimal) {
@@ -261,15 +256,15 @@ func huntCmd(ctx context.Context, root string, args []string) {
 			continue
 		}
 		say(fmt.Sprintf("finding %d: running repro.sh 10 times", i+1))
-		n, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
+		n, diverged, err := hunt.VerifyRepro(ctx, cfg, env, tpl, res.Findings[i].Dir, 10, extra)
 		must(err)
-		res.Findings[i].CurlRepro = n
+		res.Findings[i].CurlRepro, res.Findings[i].CurlDiverged = n, diverged
 		res.Findings[i].Dir, _ = filepath.Rel(*out, res.Findings[i].Dir)
 	}
 	must(hunt.Write(*out, res))
 	fmt.Print(hunt.Markdown(res))
 	if len(res.Findings) > 0 {
-		os.Exit(1)
+		exit(1)
 	}
 }
 
@@ -281,8 +276,7 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	n := fs.Int("n", 1, "runs")
 	seed := fs.Int64("seed", 1, "seed")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	env, err := pgenv.FromRepo(root)
 	must(err)
 	extra := splitEnv(*envs)
@@ -305,7 +299,6 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	for i := 0; i < *n; i++ {
 		o := r.Check(ctx, replay.Full(tr, faults...), *seed+int64(i))
 		if o.Err != "" {
-			modelSummary(cfg)
 			fail(o.Err)
 		}
 		fmt.Printf("run %d: fired=%v diverged=%v failed=%v\n", i+1, o.Fired, o.Diverged, o.Failed)
@@ -323,17 +316,28 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 		}
 	}
-	modelSummary(cfg)
 	if failed > 0 {
-		os.Exit(1)
+		exit(1)
 	}
 }
 
-// modelSummary reports what the Claude proxy did and spent.
-func modelSummary(cfg *config.Config) {
-	if p := cfg.Proxy(); p != nil {
-		fmt.Fprintln(os.Stderr, p.Summary())
+// claude is the loaded config's Claude proxy, if it uses one.
+var claude *modelproxy.Proxy
+
+func load(path string) *config.Config {
+	cfg, err := config.Load(path)
+	must(err)
+	claude = cfg.Proxy()
+	return cfg
+}
+
+// exit ends every command, however it went, with what the Claude proxy did and
+// spent.
+func exit(code int) {
+	if claude != nil {
+		fmt.Fprintln(os.Stderr, claude.Summary())
 	}
+	os.Exit(code)
 }
 
 // modelCmd serves a config's model, so a finding's repro.sh can be
@@ -342,8 +346,7 @@ func modelCmd(args []string) {
 	fs := flag.NewFlagSet("model", flag.ExitOnError)
 	cfgPath := fs.String("config", "stutter.json", "target config with a model")
 	fs.Parse(args)
-	cfg, err := config.Load(*cfgPath)
-	must(err)
+	cfg := load(*cfgPath)
 	url, _, err := cfg.StartModel("")
 	must(err)
 	fmt.Println(url)
@@ -362,7 +365,7 @@ func needsProxy(s replay.Schedule) bool {
 
 func fail(msg string) {
 	fmt.Fprintln(os.Stderr, "stutter:", msg)
-	os.Exit(2)
+	exit(2)
 }
 
 func must(err error) {

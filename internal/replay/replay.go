@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -227,6 +228,9 @@ type Result struct {
 	Took        time.Duration
 }
 
+// ErrModel marks a run in which a model call was refused or failed.
+var ErrModel = errors.New("model")
+
 // Run replays one schedule on a fresh database clone and returns the
 // canonical end state.
 func Run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int64) Result {
@@ -315,7 +319,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		defer func() {
 			claude.Close()
 			if _, _, _, err := claude.Report(); err != nil {
-				res.Err = fmt.Errorf("model: %w", err)
+				res.Err = fmt.Errorf("%w: %w", ErrModel, err)
 			}
 		}()
 	}
@@ -722,7 +726,7 @@ func (c *client) crashed(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, 
 func (c *client) held(ctx context.Context, e trace.Entry, px *pgproxy.Proxy, k int) (response, bool, string, error) {
 	// A may be parked for HoldTimeout, so the default 10s client timeout
 	// would cut it off and pose as a transport error.
-	hc := &http.Client{Timeout: c.cfg.HoldTimeout + 20*time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	hc := &http.Client{Timeout: c.cfg.HoldTimeout + max(20*time.Second, c.cfg.RequestTimeout), Transport: &http.Transport{DisableKeepAlives: true}}
 	heldCh, release := px.ArmHold(e.Seq, k)
 	defer release()
 	type out struct {

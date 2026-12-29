@@ -25,14 +25,17 @@ func Withhold(secret string) {
 	withheld.values = append(withheld.values, secret)
 }
 
-func isWithheld(name, value string) bool {
+// Withheld reports whether a variable names stutter's key file or holds a
+// withheld secret.
+func Withheld(name, value string) bool {
 	if name == keyFileVar {
 		return true
 	}
 	withheld.Lock()
 	defer withheld.Unlock()
 	for _, s := range withheld.values {
-		if strings.Contains(value, s) {
+		// A short value, such as a placeholder key, turns up inside others.
+		if value == s || len(s) >= 16 && strings.Contains(value, s) {
 			return true
 		}
 	}
@@ -84,7 +87,7 @@ func InheritedEnv() []string {
 	var out []string
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if !isWithheld(name, value) && (keep[name] || !looksSecret(name)) {
+		if !Withheld(name, value) && (keep[name] || !looksSecret(name)) {
 			out = append(out, kv)
 		}
 	}

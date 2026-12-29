@@ -53,13 +53,12 @@ func assemble(stream []byte) ([]byte, error) {
 		switch ev.Type {
 		case "message_start":
 			msg = ev.Message
-			usage = object{}
-			if u := msg["usage"]; u != nil {
-				json.Unmarshal(u, &usage)
+			if json.Unmarshal(msg["usage"], &usage) != nil || usage == nil {
+				return nil, errors.New("message_start has no usage")
 			}
 		case "content_block_start":
-			if msg == nil || ev.Index != len(blocks) {
-				return nil, errors.New("content blocks out of order")
+			if msg == nil || ev.Block == nil || ev.Index != len(blocks) {
+				return nil, errors.New("content blocks missing or out of order")
 			}
 			blocks = append(blocks, ev.Block)
 		case "content_block_delta":
@@ -141,6 +140,10 @@ func events(message []byte) ([]byte, error) {
 	start["content"] = raw([]any{})
 	start["stop_reason"] = raw(nil)
 	start["stop_sequence"] = raw(nil)
+	stop := map[string]any{"stop_reason": msg["stop_reason"], "stop_sequence": msg["stop_sequence"]}
+	if d, ok := msg["stop_details"]; ok { // why Claude refused
+		start["stop_details"], stop["stop_details"] = raw(nil), d
+	}
 	first := maps.Clone(usage)
 	if first == nil {
 		first = object{}
@@ -180,7 +183,7 @@ func events(message []byte) ([]byte, error) {
 		emit("content_block_stop", map[string]any{"index": i})
 	}
 	emit("message_delta", map[string]any{
-		"delta": map[string]any{"stop_reason": msg["stop_reason"], "stop_sequence": msg["stop_sequence"]},
+		"delta": stop,
 		"usage": map[string]any{"output_tokens": usage["output_tokens"]},
 	})
 	emit("message_stop", map[string]any{})

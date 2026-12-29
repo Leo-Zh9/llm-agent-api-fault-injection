@@ -40,10 +40,10 @@ func Bands(in []pgenv.Band) []Band {
 	return out
 }
 
-// normaliser replaces the values that legitimately differ between two runs of
+// normalizer replaces the values that legitimately differ between two runs of
 // the same app with numbered placeholders, and remembers them in order. The
 // same value gets the same number, so which values are equal still counts.
-type normaliser struct {
+type normalizer struct {
 	patterns []*regexp.Regexp
 	bands    []Band
 	now      time.Time
@@ -52,7 +52,7 @@ type normaliser struct {
 	values   []string
 }
 
-func (n *normaliser) mark(kind, v string) string {
+func (n *normalizer) mark(kind, v string) string {
 	if p, ok := n.seen[v]; ok {
 		return p
 	}
@@ -63,12 +63,12 @@ func (n *normaliser) mark(kind, v string) string {
 	return p
 }
 
-func (n *normaliser) banded(s string) bool {
+func (n *normalizer) banded(s string) bool {
 	v, err := strconv.ParseInt(s, 10, 64)
 	return err == nil && slices.ContainsFunc(n.bands, func(b Band) bool { return v >= b.Start && v-b.Start < b.Width })
 }
 
-func (n *normaliser) recent(s string) bool {
+func (n *normalizer) recent(s string) bool {
 	s = strings.Replace(s, " ", "T", 1)
 	for _, layout := range []string{"2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05Z07", "2006-01-02T15:04:05", "2006-01-02T15:04Z07:00", "2006-01-02T15:04"} {
 		if t, err := time.Parse(layout, s); err == nil {
@@ -78,7 +78,7 @@ func (n *normaliser) recent(s string) bool {
 	return false
 }
 
-func (n *normaliser) text(s string) string {
+func (n *normalizer) text(s string) string {
 	s = uuidRe.ReplaceAllStringFunc(s, func(v string) string { return n.mark("uuid", v) })
 	s = stampRe.ReplaceAllStringFunc(s, func(v string) string {
 		if !n.recent(v) {
@@ -116,7 +116,7 @@ func (n *normaliser) text(s string) string {
 }
 
 // walk rewrites a decoded JSON value in a fixed order.
-func (n *normaliser) walk(v any) any {
+func (n *normalizer) walk(v any) any {
 	switch x := v.(type) {
 	case string:
 		return n.text(x)
@@ -183,7 +183,7 @@ func dropCacheControl(v any) any {
 // values it replaced, in placeholder order. Two requests with the same key
 // differ only in those values.
 func matchKey(req map[string]any, patterns []*regexp.Regexp, bands []Band, now time.Time) (string, []string) {
-	n := &normaliser{patterns: patterns, bands: bands, now: now, seen: map[string]string{}, counts: map[string]int{}}
+	n := &normalizer{patterns: patterns, bands: bands, now: now, seen: map[string]string{}, counts: map[string]int{}}
 	in := maps.Clone(req)
 	for _, k := range []string{"stream", "metadata", "service_tier", "cache_control"} {
 		delete(in, k)

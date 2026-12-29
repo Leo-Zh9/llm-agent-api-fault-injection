@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -198,7 +199,7 @@ func TestChangedInputDiverges(t *testing.T) {
 
 // Ids from sequence bands and declared patterns are replaced; other numbers
 // are not.
-func TestNormalise(t *testing.T) {
+func TestNormalize(t *testing.T) {
 	key := func(body string) string {
 		var req map[string]any
 		dec := json.NewDecoder(strings.NewReader(body))
@@ -262,6 +263,35 @@ func TestCapStopsSpendingAndPersists(t *testing.T) {
 	}
 }
 
+// Two proxies stand for two processes on one ledger. Failed replies are never
+// settled, so what was sent is exactly what was reserved.
+func TestCapHoldsAcrossParallelRuns(t *testing.T) {
+	s := newSetup(t)
+	s.f.status = 529
+	s.opts.BudgetUSD = 0.005
+	var wg sync.WaitGroup
+	for i := range 2 {
+		s.opts.Cassette = filepath.Join(t.TempDir(), "cassette.jsonl")
+		_, sess := s.session(Record)
+		for j := range 20 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				post(t, sess, request(fmt.Sprint(i, " ", j), false))
+			}()
+		}
+	}
+	wg.Wait()
+	sum, err := ledger{s.opts.Ledger}.spent()
+	if err != nil || sum > fromDollars(s.opts.BudgetUSD) {
+		t.Fatal(sum, err)
+	}
+	b, _ := os.ReadFile(s.opts.Ledger)
+	if sent := int(s.f.calls.Load()); sent == 0 || sent == 40 || sent != bytes.Count(b, []byte("\n")) {
+		t.Fatalf("%d requests sent for %d reservations", sent, bytes.Count(b, []byte("\n")))
+	}
+}
+
 func TestFailedAndCutOffRepliesStayCounted(t *testing.T) {
 	for name, set := range map[string]func(*fake){
 		"error":   func(f *fake) { f.status = 529 },
@@ -289,11 +319,12 @@ func TestFailedAndCutOffRepliesStayCounted(t *testing.T) {
 func TestUnpriceableRequestsAreRefused(t *testing.T) {
 	s := newSetup(t)
 	for name, body := range map[string]string{
-		"unknown model": `{"model":"claude-next","max_tokens":5,"messages":[]}`,
-		"no max_tokens": `{"model":"claude-haiku-5-5","messages":[]}`,
-		"fallbacks":     `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[],"fallbacks":"default"}`,
-		"server tool":   `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[],"tools":[{"type":"web_search_20260318","name":"web_search"}]}`,
-		"url image":     `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"http://x"}}]}]}`,
+		"unknown model":  `{"model":"claude-next","max_tokens":5,"messages":[]}`,
+		"no max_tokens":  `{"model":"claude-haiku-5-5","messages":[]}`,
+		"fallbacks":      `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[],"fallbacks":"default"}`,
+		"server tool":    `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[],"tools":[{"type":"web_search_20260318","name":"web_search"}]}`,
+		"url image":      `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"http://x"}}]}]}`,
+		"tool reference": `{"model":"claude-haiku-5-5","max_tokens":5,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"tool_reference","tool_name":"f"}]}]}]}`,
 	} {
 		_, rec := s.session(Record)
 		if code, out := post(t, rec, body); code != 400 || !strings.Contains(out, "refused") {
@@ -377,5 +408,66 @@ func TestHalfSentRequestIsNotAnError(t *testing.T) {
 	sess.Close()
 	if _, misses, _, err := sess.Report(); err != nil || misses != 0 {
 		t.Fatalf("misses %d, err %v", misses, err)
+	}
+}
+
+// Any other failure to read a request is the harness's problem, not a crash.
+func TestMalformedRequestIsAnError(t *testing.T) {
+	s := newSetup(t)
+	_, sess := s.session(Replay)
+	c, err := net.Dial("tcp", strings.TrimPrefix(sess.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprint(c, "POST /v1/messages HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\nnot a chunk\r\n")
+	io.ReadAll(c)
+	if _, _, _, err := sess.Report(); err == nil {
+		t.Fatal("no error reported")
+	}
+}
+
+// The cassette does not record headers, so a beta request must not be answered
+// with a reply recorded without the beta.
+func TestBetaRequestIsRefusedEvenWhenRecorded(t *testing.T) {
+	s := newSetup(t)
+	_, sess := s.session(Record)
+	post(t, sess, request("hi", false))
+	req, _ := http.NewRequest("POST", sess.URL+"/v1/messages", strings.NewReader(request("hi", false)))
+	req.Header.Set("anthropic-beta", "some-beta")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, _, _, err := sess.Report(); resp.StatusCode != 400 || err == nil {
+		t.Fatal(resp.StatusCode, err)
+	}
+}
+
+func TestStreamRoundTripKeepsStopDetails(t *testing.T) {
+	msg := `{"id":"m","type":"message","content":[],"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"cyber"},"usage":{"input_tokens":5,"output_tokens":2}}`
+	ev, err := events([]byte(msg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, last, _ := strings.Cut(string(ev), "event: message_delta")
+	if !strings.Contains(last, `"category":"cyber"`) {
+		t.Fatalf("message_delta has no stop_details: %s", ev)
+	}
+	if got, err := assemble(ev); err != nil || !strings.Contains(string(got), `"category":"cyber"`) {
+		t.Fatal(string(got), err)
+	}
+}
+
+func TestMalformedStreamIsAnError(t *testing.T) {
+	start := "data: {\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"usage\":{\"input_tokens\":1}}}\n\n"
+	for name, stream := range map[string]string{
+		"no block": start + "data: {\"type\":\"content_block_start\",\"index\":0}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\n",
+		"no usage": "data: {\"type\":\"message_start\",\"message\":{\"usage\":null}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}\n\n",
+	} {
+		if _, err := assemble([]byte(stream)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

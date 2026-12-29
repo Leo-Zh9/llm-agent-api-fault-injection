@@ -227,10 +227,11 @@ func (p *Proxy) Summary() string {
 		return out
 	}
 	out += fmt.Sprintf("; this process spent %s", s.Cost)
-	if sum, err := p.ledger.spent(); err == nil {
-		out += fmt.Sprintf("; ledger total %s of the %s cap", sum, p.budget)
+	sum, err := p.ledger.spent()
+	if err != nil {
+		return out + fmt.Sprintf("; the ledger total is unknown: %v", err)
 	}
-	return out
+	return out + fmt.Sprintf("; ledger total %s of the %s cap", sum, p.budget)
 }
 
 // Session serves one run of the service under test.
@@ -269,6 +270,7 @@ func (s *Session) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), upstreamTimeout)
 	defer cancel()
 	if s.srv.Shutdown(ctx) != nil {
+		s.note(errors.New("a model call was still running when the run ended"))
 		s.srv.Close()
 	}
 }
@@ -294,12 +296,17 @@ func (s *Session) Minted() map[string]string {
 	return out
 }
 
-func (s *Session) fail(w http.ResponseWriter, err error) {
+// note records a failure that leaves the run unjudgeable.
+func (s *Session) note(err error) {
 	s.mu.Lock()
 	if s.err == nil {
 		s.err = err
 	}
 	s.mu.Unlock()
+}
+
+func (s *Session) fail(w http.ResponseWriter, err error) {
+	s.note(err)
 	reject(w, err.Error())
 }
 
@@ -318,16 +325,21 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, fmt.Errorf("%s %s is not supported: only POST /v1/messages is", r.Method, r.URL.Path))
 		return
 	}
+	// Checked before the cassette, which does not record headers: a recorded
+	// reply says nothing about the same request with a beta feature on.
+	if beta := strings.Join(r.Header.Values("anthropic-beta"), ","); beta != "" {
+		s.fail(w, fmt.Errorf("beta features (%s) are not supported: they have no known price", beta))
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			s.fail(w, err)
-			return
-		}
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
 		// The service died while sending, as under a crash fault: there is no
 		// model call to judge, so the run keeps its verdict.
 		reject(w, err.Error())
+		return
+	}
+	if err != nil {
+		s.fail(w, fmt.Errorf("unreadable request: %w", err))
 		return
 	}
 	var req map[string]any
@@ -496,10 +508,6 @@ var upstreamTimeout = 10 * time.Minute
 // being paid for either way.
 func (s *Session) forward(w http.ResponseWriter, r *http.Request, body []byte, req map[string]any, key string, values []string, stream bool) {
 	p := s.p
-	if beta := r.Header.Get("anthropic-beta"); beta != "" {
-		s.fail(w, fmt.Errorf("beta features (%s) have no known price", beta))
-		return
-	}
 	original := body
 	s.mu.Lock()
 	rewritten := s.rewritten
@@ -620,13 +628,4 @@ func (s *Session) forward(w http.ResponseWriter, r *http.Request, body []byte, r
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(message)
 	}
-}
-
-// note records a failure after the reply has already gone out.
-func (s *Session) note(err error) {
-	s.mu.Lock()
-	if s.err == nil {
-		s.err = err
-	}
-	s.mu.Unlock()
 }

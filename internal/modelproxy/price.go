@@ -75,7 +75,7 @@ type estimate struct {
 
 // worstCase prices a request before it is sent: every byte of the body as one
 // input token (a token is at least a byte of text), written to the cache at
-// the dearest rate the request asks for, plus max_tokens of output.
+// the highest rate the request asks for, plus max_tokens of output.
 func worstCase(body []byte, req map[string]any) (estimate, error) {
 	for k := range req {
 		if !slices.Contains(priceable, k) {
@@ -116,7 +116,8 @@ func worstCase(body []byte, req map[string]any) (estimate, error) {
 }
 
 // checkBlocks refuses content whose token count the body does not bound:
-// files and URLs the API fetches, and binary documents.
+// files and URLs the API fetches, binary documents, and references that the API
+// expands to a whole tool definition each time they appear.
 func checkBlocks(v any, images *int) error {
 	switch x := v.(type) {
 	case []any:
@@ -130,6 +131,8 @@ func checkBlocks(v any, images *int) error {
 		switch typ {
 		case "tool_use": // its input is the tool's own data, not content blocks
 			return nil
+		case "tool_reference", "container_upload":
+			return fmt.Errorf("a %s block cannot be priced in advance", typ)
 		case "image", "document":
 			src, _ := x["source"].(map[string]any)
 			kind, _ := src["type"].(string)

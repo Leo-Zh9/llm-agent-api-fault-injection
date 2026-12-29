@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +86,19 @@ func TestHeaderEnvNamesTheHeadersVariables(t *testing.T) {
 	}
 	if got := c.HeaderEnv(); len(got) != 1 || got[0] != "APP_TOKEN=secret" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// The key is not for the service, whatever variable a header reads it from.
+func TestHeadersCannotCarryTheAPIKey(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test-header-value")
+	t.Setenv("OTHER_NAME", "Bearer sk-ant-test-header-value")
+	t.Setenv("STUTTER_MODEL_MODE", "")
+	c, err := Load(write(t, `{"start":["x"],"prepare":{"schema_file":"s.sql"},"model":{"mode":"replay","cassette":"c.jsonl"},"headers":{"A":"${ANTHROPIC_API_KEY}","B":"${OTHER_NAME}"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(c.ResolvedHeaders(), c.HeaderEnv()); strings.Contains(got, "sk-ant") {
+		t.Fatal(got)
 	}
 }

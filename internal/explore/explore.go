@@ -28,6 +28,7 @@ type Runner struct {
 	mu        sync.Mutex
 	baselines map[string]*oracle.Canon
 	runs      int
+	modelErr  error
 }
 
 // Outcome of one faulted run.
@@ -41,7 +42,8 @@ type Outcome struct {
 	Failed   bool              `json:"failed"`
 	Diff     []oracle.DiffLine `json:"diff,omitempty"`
 	Err      string            `json:"error,omitempty"`
-	// Why says why a held-commit fault did not fire (replay.Why*).
+	// Why says why a held-commit fault did not fire (replay.Why*), or what
+	// the model was asked in a diverged run.
 	Why []string `json:"why,omitempty"`
 }
 
@@ -60,10 +62,30 @@ func (r *Runner) count() {
 	r.mu.Unlock()
 }
 
+// noteModel remembers err if a model call caused it.
+func (r *Runner) noteModel(err error) {
+	if errors.Is(err, replay.ErrModel) {
+		r.mu.Lock()
+		r.modelErr = err
+		r.mu.Unlock()
+	}
+}
+
+// ModelErr returns the last refused or failed model call in a Check since the
+// previous ModelErr. Shrinking counts such a run as one that did not fire, so
+// the caller has to ask before it trusts the result.
+func (r *Runner) ModelErr() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.modelErr
+	r.modelErr = nil
+	return err
+}
+
 // ErrDiverged marks a baseline whose conversation left the model script or
-// recording, for
-// example because shrinking dropped the request that started it. It is not
-// cached, and a schedule compared against it neither passes nor fails.
+// recording, for example because shrinking dropped the request that started
+// it. It is not cached, and a schedule compared against it neither passes nor
+// fails.
 var ErrDiverged = errors.New("baseline diverged from the model")
 
 // Baseline replays the given subset of the trace with no faults. Results are
@@ -132,14 +154,16 @@ func (r *Runner) CheckStable(ctx context.Context) error {
 func (r *Runner) Check(ctx context.Context, s replay.Schedule, seed int64) Outcome {
 	base, err := r.Baseline(ctx, s.Seqs)
 	if errors.Is(err, ErrDiverged) {
-		return Outcome{Schedule: s, Diverged: true}
+		return Outcome{Schedule: s, Diverged: true, Why: []string{err.Error()}}
 	}
 	if err != nil {
+		r.noteModel(err)
 		return Outcome{Schedule: s, Err: err.Error()}
 	}
 	res := replay.Run(ctx, r.Cfg, r.Trace, s, seed)
 	r.count()
 	if res.Err != nil {
+		r.noteModel(res.Err)
 		return Outcome{Schedule: s, Err: res.Err.Error()}
 	}
 	if res.ModelMisses > 0 {

@@ -295,6 +295,16 @@ func (c *Config) Replay(env *pgenv.Env, template string, extraEnv []string) repl
 	return rc
 }
 
+// headerVar is the value a header's ${NAME} stands for: empty for stutter's own
+// key, which is not for the service under test.
+func (c *Config) headerVar(name string) string {
+	v := os.Getenv(name)
+	if c.proxy != nil && target.Withheld(name, v) {
+		return ""
+	}
+	return v
+}
+
 // ResolvedHeaders fills ${ENV} references in the static headers.
 func (c *Config) ResolvedHeaders() map[string]string {
 	if len(c.Headers) == 0 {
@@ -302,12 +312,7 @@ func (c *Config) ResolvedHeaders() map[string]string {
 	}
 	out := map[string]string{}
 	for k, v := range c.Headers {
-		out[k] = os.Expand(v, func(name string) string {
-			if c.proxy != nil && (name == "ANTHROPIC_API_KEY" || name == "STUTTER_ANTHROPIC_KEY_FILE") {
-				return ""
-			}
-			return os.Getenv(name)
-		})
+		out[k] = os.Expand(v, c.headerVar)
 	}
 	return out
 }
@@ -319,7 +324,7 @@ func (c *Config) HeaderEnv() []string {
 	var out []string
 	for _, v := range c.Headers {
 		os.Expand(v, func(name string) string {
-			out = append(out, name+"="+os.Getenv(name))
+			out = append(out, name+"="+c.headerVar(name))
 			return ""
 		})
 	}
@@ -397,14 +402,20 @@ func (c *Config) PrepareTemplate(ctx context.Context, env *pgenv.Env, name strin
 	return nil
 }
 
-func (c *Config) runSetup(ctx context.Context, env *pgenv.Env, db string, extraEnv []string) error {
+func (c *Config) runSetup(ctx context.Context, env *pgenv.Env, db string, extraEnv []string) (err error) {
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
 	if c.Model != nil {
-		url, done, err := c.StartModel(db)
-		if err != nil {
-			return err
+		url, done, startErr := c.StartModel(db)
+		if startErr != nil {
+			return startErr
 		}
-		defer done()
+		defer func() {
+			// The service can answer 2xx after a failed model call, and the
+			// template would hold what it wrote instead.
+			if modelErr := done(); modelErr != nil && c.proxy != nil {
+				err = fmt.Errorf("model: %w", modelErr)
+			}
+		}()
 		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, c.Spec(extraEnv), dbFor)

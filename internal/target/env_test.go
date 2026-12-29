@@ -42,3 +42,15 @@ func TestAPIKeyNeverReachesChildren(t *testing.T) {
 		}
 	}
 }
+
+// A placeholder key must not take every variable that happens to contain it.
+func TestShortKeyWithholdsOnlyItself(t *testing.T) {
+	t.Setenv("LONGER_VALUE", "abc-placeholder")
+	t.Setenv("SOME_PATH", "/x/abc/y")
+	t.Setenv("SAME_VALUE", "abc")
+	Withhold("abc")
+	env := strings.Join(InheritedEnv(), "\n")
+	if !strings.Contains(env, "SOME_PATH=/x/abc/y") || !strings.Contains(env, "LONGER_VALUE=") || strings.Contains(env, "SAME_VALUE=") {
+		t.Fatal(env)
+	}
+}

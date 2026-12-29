@@ -36,12 +36,16 @@ type Finding struct {
 	// Unjudged counts single removals that could not fail (their fault did
 	// not fire or their run left the model script): 1-minimal holds over
 	// the others.
-	Unjudged  int      `json:"one_minimal_unjudged_removals"`
-	Replayed  int      `json:"reproduced_in_replays"`
-	CurlRepro int      `json:"reproduced_by_repro_sh"`
-	ReplayOf  int      `json:"replays"`
-	FoundBy   []string `json:"found_by_single_faults"`
-	Dir       string   `json:"dir"`
+	Unjudged  int `json:"one_minimal_unjudged_removals"`
+	Replayed  int `json:"reproduced_in_replays"`
+	CurlRepro int `json:"reproduced_by_repro_sh"`
+	// Diverged and CurlDiverged count the replays and repro.sh trials that
+	// asked the model something not recorded, so they were not judged.
+	Diverged     int      `json:"replays_diverged,omitempty"`
+	CurlDiverged int      `json:"repro_sh_diverged,omitempty"`
+	ReplayOf     int      `json:"replays"`
+	FoundBy      []string `json:"found_by_single_faults"`
+	Dir          string   `json:"dir"`
 }
 
 type Result struct {
@@ -67,10 +71,10 @@ type Tally struct {
 	NotFired int `json:"n_not_fired"`
 	Failed   int `json:"failed"`
 	NoOp     int `json:"no_op_passes,omitempty"`
-	// Diverged runs left the model script; they are neither passes nor
-	// failures. Nondetermined crash faults gave different outcomes in their
-	// two runs (async checkpoint writes can race the kill); they are not
-	// findings.
+	// Diverged runs left the model script or recording; they are neither
+	// passes nor failures. Nondetermined crash faults gave different outcomes
+	// in their two runs (async checkpoint writes can race the kill); they are
+	// not findings.
 	Diverged      int `json:"diverged,omitempty"`
 	Nondetermined int `json:"nondetermined,omitempty"`
 	// Why groups the faults that did not fire by reason (held commits only).
@@ -232,6 +236,8 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 		}
 	}
 
+	r.ModelErr() // those above were run again or returned
+
 	// Shrink every failure and group identical minimal schedules.
 	say(fmt.Sprintf("%d failing schedules; shrinking each", len(failing)))
 	type group struct {
@@ -242,6 +248,9 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 	var order []string
 	for _, o := range failing {
 		min, _ := r.Shrink(ctx, o.Schedule, 3)
+		if err := r.ModelErr(); err != nil {
+			return nil, fmt.Errorf("shrinking %s: %w", o.Schedule.Faults[0], err)
+		}
 		k := fmt.Sprint(min)
 		if groups[k] == nil {
 			groups[k] = &group{min: min}
@@ -262,9 +271,16 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 		f.OneMinimal, f.Unjudged = r.MinimalCheck(ctx, g.min, 3)
 		f.Diff = r.Check(ctx, g.min, r.Seed).Diff
 		for n := 0; n < replays; n++ {
-			if o := r.Check(ctx, g.min, r.Seed+100+int64(n)); o.Failed {
+			o := r.Check(ctx, g.min, r.Seed+100+int64(n))
+			if o.Failed {
 				f.Replayed++
 			}
+			if o.Diverged {
+				f.Diverged++
+			}
+		}
+		if err := r.ModelErr(); err != nil {
+			return nil, fmt.Errorf("verifying finding %d: %w", f.ID, err)
 		}
 		f.Dir = filepath.Join(outDir, fmt.Sprintf("finding-%d", f.ID))
 		if err := WriteRepro(f.Dir, cfg, tr, g.min); err != nil {
@@ -502,6 +518,9 @@ func Markdown(r *Result) string {
 			fmt.Fprintf(&b, "%s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 		}
 		fmt.Fprintf(&b, "```\n\nRepro: `%s/repro.sh`\n\n", filepath.Base(f.Dir))
+		if f.Diverged+f.CurlDiverged > 0 {
+			fmt.Fprintf(&b, "Not judged, because the model was asked something not recorded: %d replays and %d repro.sh trials.\n\n", f.Diverged, f.CurlDiverged)
+		}
 	}
 	fmt.Fprintf(&b, "Hunt time: %.0f s.\n", r.Seconds)
 	return b.String()
@@ -521,8 +540,9 @@ func Write(dir string, r *Result) error {
 // VerifyRepro runs a finding's repro.sh, which uses curl and openssl rather
 // than stutter's replayer, n times. Each trial gets two fresh clones of the
 // template: one receives the clean order, one the faulted order. A trial
-// reproduces when the two end states differ.
-func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, template, dir string, n int, extraEnv []string) (int, error) {
+// reproduces when the two end states differ, and is diverged when either run
+// asked the model something not recorded.
+func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, template, dir string, n int, extraEnv []string) (hit, diverged int, err error) {
 	opts := cfg.Replay(env, template, extraEnv).Oracle
 	run := func(mode string) (*oracle.Canon, error) {
 		db, err := env.Clone(ctx, template)
@@ -552,8 +572,8 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 		if err != nil {
 			return nil, fmt.Errorf("repro.sh %s: %v\n%s", mode, err, out)
 		}
-		// A run the recording does not cover reproduces nothing.
-		// A refused or failed call is an error, not a failed reproduction.
+		// A run the recording does not cover has no verdict. A refused or
+		// failed call is an error, not a failed reproduction.
 		if err := modelDone(); err != nil && cfg.Proxy() != nil {
 			if errors.Is(err, config.ErrUncovered) {
 				return nil, nil
@@ -571,19 +591,20 @@ func VerifyRepro(ctx context.Context, cfg *config.Config, env *pgenv.Env, templa
 		}
 		return oracle.Canonicalize(st.Without(opts.IgnoreTables), opts)
 	}
-	hit := 0
 	for i := 0; i < n; i++ {
 		clean, err := run("clean")
 		if err != nil {
-			return hit, err
+			return hit, diverged, err
 		}
 		faulted, err := run("faulted")
 		if err != nil {
-			return hit, err
+			return hit, diverged, err
 		}
-		if clean != nil && faulted != nil && len(oracle.Diff(clean, faulted)) > 0 {
+		if clean == nil || faulted == nil {
+			diverged++
+		} else if len(oracle.Diff(clean, faulted)) > 0 {
 			hit++
 		}
 	}
-	return hit, nil
+	return hit, diverged, nil
 }
