@@ -58,7 +58,7 @@
       {
         "name": "order 100: credit lines",
         "kind": "record",
-        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_credit_line WHERE deleted_at IS NULL AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 100)",
+        "sql": "SELECT coalesce(sum(x.amount),0)::bigint FROM order_credit_line x JOIN \"order\" o ON o.id = x.order_id AND o.version = x.version WHERE x.deleted_at IS NULL AND o.id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 100)",
         "want": 90
       },
       {
@@ -100,7 +100,7 @@
       {
         "name": "order 200: credit lines",
         "kind": "record",
-        "sql": "SELECT coalesce(sum(amount),0)::bigint FROM order_credit_line WHERE deleted_at IS NULL AND order_id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 200)",
+        "sql": "SELECT coalesce(sum(x.amount),0)::bigint FROM order_credit_line x JOIN \"order\" o ON o.id = x.order_id AND o.version = x.version WHERE x.deleted_at IS NULL AND o.id = (SELECT l.order_id FROM order_payment_collection l JOIN payment_collection c ON c.id = l.payment_collection_id WHERE c.amount = 200)",
         "want": 150
       },
       {

@@ -6,7 +6,7 @@
 // usage: node plain.mjs <config.json> <schema.sql> <seed.json> <app-dir> <pg-bin> <pg-socket> <pg-port>
 import { execFileSync, spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { requests, send } from "./client.mjs"
+import { build, requests, send } from "./client.mjs"
 
 const [cfgPath, schema, seedPath, appDir, pgbin, sock, pgport] = process.argv.slice(2)
 const cfg = JSON.parse(readFileSync(cfgPath))
@@ -16,7 +16,7 @@ const psql = (db, sql) =>
   execFileSync(`${pgbin}/psql`, [...pg, "-d", db, "-v", "ON_ERROR_STOP=1", "-qAtc", sql], { encoding: "utf8" }).trim()
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const TABLES = ["capture", "payment", "payment_collection", "refund", "order_transaction", "order_credit_line", "order_change", "order_summary"]
+const TABLES = ["capture", "payment", "payment_collection", "refund", "order_transaction", "order_credit_line", "order_change", "order_change_action", "order_summary", "order"]
 
 psql("postgres", "DROP DATABASE IF EXISTS plain_tpl WITH (FORCE)")
 psql("postgres", "CREATE DATABASE plain_tpl")
@@ -65,11 +65,12 @@ const checks = () =>
   cfg.checks.state.map((c) => ({ name: c.name, want: c.want, sql: c.sql }))
 const evaluate = (db) => checks().map((c) => ({ name: c.name, want: c.want, got: Number(psql(db, c.sql)) }))
 const rows = (db) =>
-  psql(db, `SELECT 'payment ' || amount::int || ' capture ' || c.amount::int FROM capture c JOIN payment p ON p.id = c.payment_id WHERE c.deleted_at IS NULL
+  psql(db, `SELECT 'payment ' || p.amount::int || ' capture ' || c.amount::int FROM capture c JOIN payment p ON p.id = c.payment_id WHERE c.deleted_at IS NULL
     UNION ALL SELECT 'payment ' || p.amount::int || ' captured_at ' || CASE WHEN captured_at IS NULL THEN 'null' ELSE 'set' END FROM payment p
     UNION ALL SELECT 'payment ' || p.amount::int || ' refund ' || r.amount::int || ' ' || r.status || CASE WHEN r.deleted_at IS NULL THEN '' ELSE ' (deleted)' END FROM refund r JOIN payment p ON p.id = r.payment_id
     UNION ALL SELECT 'order transaction ' || reference || ' ' || amount::int FROM order_transaction WHERE deleted_at IS NULL
-    UNION ALL SELECT 'order credit line ' || amount::int FROM order_credit_line WHERE deleted_at IS NULL
+    UNION ALL SELECT 'order credit line ' || amount::int || ' version ' || version FROM order_credit_line WHERE deleted_at IS NULL
+    UNION ALL SELECT 'order change ' || change_type || ' ' || status || ' version ' || version FROM order_change WHERE deleted_at IS NULL
     ORDER BY 1`)
 
 const show = (r) => `${r.status}${r.message ? " " + r.message : ""}`
@@ -85,6 +86,19 @@ function verdict(db) {
   return bad.length
     ? [...bad.map((c) => `  WRONG ${c.name}: got ${c.got}, want ${c.want}`), "  rows:", ...rows(db).split("\n").map((l) => "    " + l)]
     : ["  every state check holds"]
+}
+
+// A refund that has nothing to do with the interrupted one: its own key.
+async function refundOne(base, i) {
+  const { path, headers } = build(seed, i)
+  const res = await fetch(base + path, {
+    method: "POST",
+    headers: { ...headers, "Idempotency-Key": `new-${i}` },
+    body: JSON.stringify({ amount: 1, idempotency_key: `new-${i}` }),
+    signal: AbortSignal.timeout(30000),
+  })
+  const json = await res.json().catch(() => ({}))
+  return { status: res.status, message: res.ok ? "" : json.message || "" }
 }
 
 // The (table, operation) pairs request i writes, in the order first written.
@@ -140,6 +154,7 @@ async function killed(i, table, op, aged) {
   const out = [`## request ${i + 1} (${requests[i].action} ${requests[i].amount ?? "full"}): server killed during ${op} on ${table}, restarted${aged ? ", pending refunds aged 20 minutes" : ""}`]
   if (aged) psql(db, "UPDATE refund SET created_at = now() - interval '20 minutes', updated_at = now() - interval '20 minutes' WHERE status = 'pending'")
   out.push(`  same request again: ${show(await send(s.base, seed, i))}`)
+  if (requests[i].action === "refund") out.push(`  a new refund of 1 on the same payment: ${show(await refundOne(s.base, i))}`)
   out.push(...(await rest(s.base, i + 1)), ...verdict(db))
   await s.kill()
   drop(db)
