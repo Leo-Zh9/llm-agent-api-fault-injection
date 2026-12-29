@@ -112,7 +112,7 @@ type Tally struct {
 const replays = 10
 
 // NothingFired is the error for a run that would otherwise read as a pass.
-const NothingFired = "no fault fired, so nothing was tested: this is not a pass"
+const NothingFired = "no fault could be judged, because none fired or the model was asked something not recorded: this is not a pass"
 
 // Fired counts the faults that fired and got a verdict.
 func (r *Result) Fired() int {
@@ -885,7 +885,7 @@ func Markdown(r *Result) string {
 		}
 	}
 	if r.Fired() == 0 {
-		b.WriteString("\n**No fault fired, so nothing was tested. This is not a pass.**\n")
+		b.WriteString("\n**No fault could be judged, because none fired or the model was asked something not recorded. This is not a pass.**\n")
 	}
 	fmt.Fprintf(&b, "\nNo-op reorder pairs (dropping both events leaves the state unchanged, so their pass says nothing about ordering): %d.\n\n", len(r.NoOpPairs))
 	if r.ReorderSkipped != "" {

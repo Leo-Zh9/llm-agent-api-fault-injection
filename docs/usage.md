@@ -94,7 +94,7 @@ A clean result has to be earned, so these also exit 2:
 
 - nothing in the trace may be retried, or the service answered every retryable request with an error when it was recorded;
 - the fault-free replay changes nothing in the database, which usually means that the service writes to another one;
-- no fault fired.
+- no fault could be judged: none fired, or the model was asked something not recorded.
 
 A hunt into a directory that already has findings first removes the files stutter wrote into its `finding-N/` folders, and nothing else.
 
