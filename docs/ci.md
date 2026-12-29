@@ -14,7 +14,7 @@ You record the trace once, on your machine. CI only replays it, so it needs no S
 ## 1. Record once, locally
 
 ```bash
-git clone https://github.com/Leo-Zh9/stutter && cd stutter
+git clone https://github.com/Leo-Zh9/llm-agent-api-fault-injection && cd llm-agent-api-fault-injection
 make pg build                        # project-local Postgres 16 and the stutter binary; needs Go 1.25+ and uv
 ```
 
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@v4
       # Install and build your service here, exactly as your other jobs do,
       # so that the start command in stutter.json works.
-      - uses: Leo-Zh9/stutter@<commit sha>   # pin a commit from https://github.com/Leo-Zh9/stutter/commits/main
+      - uses: Leo-Zh9/llm-agent-api-fault-injection@<commit sha>   # pin a commit from https://github.com/Leo-Zh9/llm-agent-api-fault-injection/commits/main
         with:
           config: stutter.json
 ```
@@ -87,7 +87,7 @@ The report is in the job summary, and the `stutter-hunt` artifact has one folder
 
 ## How long it takes
 
-Measured on stutter's own CI ([run](https://github.com/Leo-Zh9/stutter/actions/runs/49663882653), `ubuntu-latest`, 2026-12-15), against minipay, a small payments API in this repo, with a 74-request trace:
+Measured on stutter's own CI ([run](https://github.com/Leo-Zh9/llm-agent-api-fault-injection/actions/runs/49663882653), `ubuntu-latest`, 2026-12-15), against minipay, a small payments API in this repo, with a 74-request trace:
 
 | Variant | Single faults run | Failing | `stutter` step | Whole job |
 |---|---|---|---|---|
