@@ -4,6 +4,7 @@ package trace
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Kind separates calls a client makes (api) from deliveries a provider makes
@@ -28,14 +30,46 @@ const (
 
 // Entry is one recorded request and the response the service gave.
 type Entry struct {
-	Seq      int               `json:"seq"`
-	Kind     Kind              `json:"kind"`
-	Method   string            `json:"method"`
-	Path     string            `json:"path"`
-	Headers  map[string]string `json:"headers,omitempty"`
-	Body     json.RawMessage   `json:"body,omitempty"`
-	Status   int               `json:"status"`
-	RespBody json.RawMessage   `json:"resp_body,omitempty"`
+	Seq     int               `json:"seq"`
+	Kind    Kind              `json:"kind"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    json.RawMessage   `json:"body,omitempty"`
+	// BodyEncoding says Body is a JSON string standing for a request body
+	// that is not JSON: "text" or "base64". Empty: Body is the body.
+	BodyEncoding string          `json:"body_encoding,omitempty"`
+	Status       int             `json:"status"`
+	RespBody     json.RawMessage `json:"resp_body,omitempty"`
+}
+
+// Payload is the request body as the sender sends it.
+func (e Entry) Payload() []byte {
+	if e.BodyEncoding == "" {
+		return e.Body
+	}
+	var s string
+	json.Unmarshal(e.Body, &s)
+	if e.BodyEncoding == "base64" {
+		b, _ := base64.StdEncoding.DecodeString(s)
+		return b
+	}
+	return []byte(s)
+}
+
+// setBody keeps a JSON body as it is and any other one in an encoding that
+// gives back the same bytes.
+func (e *Entry) setBody(b []byte) {
+	switch {
+	case len(b) == 0 || json.Valid(b):
+		e.Body = asJSON(b)
+	case utf8.Valid(b):
+		e.BodyEncoding = "text"
+		e.Body, _ = json.Marshal(string(b))
+	default:
+		e.BodyEncoding = "base64"
+		e.Body, _ = json.Marshal(base64.StdEncoding.EncodeToString(b))
+	}
 }
 
 // DefaultKeyHeader is the idempotency header most APIs use.
@@ -182,7 +216,7 @@ func (r *Recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if r.webhookPrefix != "" && strings.HasPrefix(req.URL.Path, r.webhookPrefix) {
 		e.Kind = Webhook
 	}
-	e.Body = asJSON(body)
+	e.setBody(body)
 	e.RespBody = asJSON(rec.buf.Bytes())
 	r.mu.Lock()
 	e.Seq = len(r.entries)

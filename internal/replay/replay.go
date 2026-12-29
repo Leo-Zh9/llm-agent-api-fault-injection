@@ -668,6 +668,9 @@ func (c *client) once(ctx context.Context, e trace.Entry) (response, error) {
 
 func (c *client) onceWith(ctx context.Context, e trace.Entry, hc *http.Client) (response, error) {
 	body := c.rewrite(e.Body)
+	if e.BodyEncoding != "" {
+		body = e.Payload() // ids are only rewritten in JSON
+	}
 	req, err := http.NewRequestWithContext(ctx, e.Method, c.base+c.rewritePath(e.Path), bytes.NewReader(body))
 	if err != nil {
 		return response{}, err

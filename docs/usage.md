@@ -64,6 +64,8 @@ Record a trace by pointing your workload, test suite or a script at the proxy:
 
 The trace keeps every request header your workload sends, `Authorization` and `Cookie` included (transport headers and `Stripe-Signature` are left out). Record with test credentials only. stutter writes the trace owner-only (0600), but git does not keep that mode: read the file before you commit it. To keep a token out of the trace, name its header in `headers`.
 
+A body that is not JSON, such as a form post, is replayed byte for byte, and ids inside it are not rewritten.
+
 A token or session id that your service returns in a response body replaces the recorded one in later headers. A session that arrives only in `Set-Cookie` does not: seed a test session with `seed_file` and send that.
 
 Then explore it:
