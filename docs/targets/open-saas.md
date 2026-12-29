@@ -2,13 +2,13 @@
 
 stutter found that paid credits are lost for good if the server dies while granting them.
 
-**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). A wasp maintainer [is taking over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548). Not fixed yet.
+**Status (2026-12-29):** reported as [#796](https://github.com/wasp-lang/open-saas/issues/796). A wasp maintainer [is taking over the fix](https://github.com/wasp-lang/open-saas/issues/796#issuecomment-8180466548). Not fixed yet: the 0.27 template (2026-12-23) still saves the event before granting the credits.
 
 | | |
 |---|---|
 | Repo | [wasp-lang/open-saas](https://github.com/wasp-lang/open-saas), 16.6k stars (read 2026-12-16) |
 | Run | the `wasp-v0.26-template` tag (`5bcfcd9`, 2026-10-26), which `wasp new -t saas` gives users of Wasp 0.26.2 |
-| Read, not run | `main` at `a7a9966` (2026-12-15), which needs Wasp 0.27 (not released then) |
+| Read, not run | `main` at `a7a9966` (2026-12-15), which needed Wasp 0.27, not released then |
 | Code changed | one line of config: the email provider is set to SMTP so `wasp build` accepts it ([setup.md](../../targets/open-saas/setup.md)) |
 | Config | [targets/open-saas](../../targets/open-saas) |
 
@@ -40,9 +40,9 @@ The trace has 19 events: 16 subscription events and 3 credit purchases. 108 sing
 | Failure | Findings | Effect on users | Upstream |
 |---|---|---|---|
 | Crash after saving the id of `invoice.paid` | crash on #16, #17, #18 | Paid credits are never granted | [#796](https://github.com/wasp-lang/open-saas/issues/796) |
-| Crash after saving the id of a subscription event | crash on #4, #9, #11, #13, #15 | A cancellation or an activation is lost | 0.26 template only, covered in #796. On `main` subscription state is read from the provider |
+| Crash after saving the id of a subscription event | crash on #4, #9, #11, #13, #15 | A cancellation or an activation is lost | 0.26 template only, covered in #796. Later versions read subscription state from the provider |
 | Crash after saving the id of an event the app ignores | crash on #0, #8, #10, #12, #14 | None (a leftover row) | Not reported |
-| Subscription events out of order | 10 reorder findings | A canceled user shows `active`, or a paying user `deleted` | Fixed on `main` by [#776](https://github.com/wasp-lang/open-saas/pull/776), not yet in a released template |
+| Subscription events out of order | 10 reorder findings | A canceled user shows `active`, or a paying user `deleted` | Fixed by [#776](https://github.com/wasp-lang/open-saas/pull/776), released in the 0.27 template |
 
 One more finding (crash on #5) failed with an empty diff, so no state change is attributed to it.
 

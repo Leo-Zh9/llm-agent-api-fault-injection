@@ -20,7 +20,7 @@ For these, the code or a past fix was read first.
 
 | App | Result |
 |---|---|
-| [wasp-lang/open-saas](targets/open-saas.md), released 0.26 template | 24 findings. The most serious: a crash loses paid credits. The 10 reorder findings are already fixed on `main`. |
+| [wasp-lang/open-saas](targets/open-saas.md), 0.26 template | 24 findings. The most serious: a crash loses paid credits. The 10 reorder findings are fixed in the 0.27 template. |
 | [nextjs/saas-starter](targets/saas-starter.md) | 7 failing reorders, 3 effects, each reproduced with curl 10 of 10 times. |
 | [boxyhq/saas-starter-kit](targets/boxyhq.md) | 11 failing reorders, 3 effects, each reproduced with curl 10 of 10 times. |
 | [stripe/sync-engine](targets/sync-engine.md), before and after its PR #177 | Before the fix, 13 of 23 reorders fail. After it, no failure in 87 single faults. |
