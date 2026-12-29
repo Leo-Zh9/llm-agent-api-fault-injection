@@ -11,7 +11,7 @@ Times are from `git log` and the local reflog of `origin/main`, UTC, 2026-11-18.
 | 10:02:56 | `2bb512e` | Protocol frozen, before any search |
 | 10:16:50 | `1cabe04` | Frozen search output (235 repositories) and mechanical pre-filter (41 kept) |
 | 10:34:13 | `88970d1` | Screen: 41 judged, 3 pass. Reasons held back under sha256 `980b062c…` |
-| 10:43:20 | `05e6ced` | Pushed with agent mode. Running third-party code then waited for the owner's approval |
+| 10:43:20 | `05e6ced` | Pushed with agent mode. Running third-party code then waited for separate approval |
 | 18:13:25 | `de16b2d` | Hunt results for Forge and paid-media-agent, deer-flow's not-run write-up, pushed. No application source read before this |
 | 18:13:44 | `88249b7` | Screener's reasons published as [agent-reasons.md](agent-reasons.md). It hashes to `980b062cf17ffa4f0883a9b39dbf056bfd31734bf96054f121106c7640cad6b5`, the hash published at 10:34 |
 
@@ -57,7 +57,7 @@ Root causes:
 
 ## After the blind phase: held-commit re-run
 
-`concurrent` fired 0 times in either hunt, so concurrency was not tested. Afterwards, an opt-in fault `concurrent(#n@commitK)` was added (`dc8d3a9`). Both apps were hunted again with it, at the same pinned commits, with the same configs plus `"holds": true`. This is not blind: the source had been read, and the fault was designed after seeing why the barrier failed. The owner's go-ahead to fix concurrency covered running the third-party code again. The blind results above are untouched, in `hunt/`. The re-runs are in `hunt-holds/`.
+`concurrent` fired 0 times in either hunt, so concurrency was not tested. Afterwards, an opt-in fault `concurrent(#n@commitK)` was added (`dc8d3a9`). Both apps were hunted again with it, at the same pinned commits, with the same configs plus `"holds": true`. This is not blind: the source had been read, and the fault was designed after seeing why the barrier failed. The approval to fix concurrency covered running the third-party code again. The blind results above are untouched, in `hunt/`. The re-runs are in `hunt-holds/`.
 
 | | Forge | paid-media-agent |
 |---|---|---|

@@ -75,9 +75,7 @@ Found while bug hunting with [Stutter](https://github.com/Leo-Zh9/stutter), a we
 - `pnpm vitest packages/stripe --run` (200 passed), `pnpm typecheck`, `biome ci --error-on-warnings` and cspell pass.
 ```
 
-## Likely review questions on #13458
-
-AI policy: better-auth allows AI-assisted contributions if the author can discuss them in depth. These are the answers.
+## Design questions on #13458
 
 - **Why call `onSubscriptionCreated` from the `deleted` handler instead of writing the row there?** It already does every check (subscriptions with checkout metadata, customer to user/org lookup, plan match, seats, trial dates), so reusing it keeps the change to a few lines. It saves the payload's status, which for a `deleted` event is `canceled`. The normal delete path then fills in the cancel and end dates.
 - **Why not re-read the subscription from Stripe, as #13317 did for `updated`?** That adds an API call and a new failure mode to every delete. The `deleted` payload is already terminal, so it's enough to record the end state.

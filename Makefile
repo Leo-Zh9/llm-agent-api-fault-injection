@@ -32,7 +32,7 @@ hunt: pg build
 	./scripts/hunt-all.sh
 
 # Agent mode: miniagent is a FastAPI + LangGraph + PostgresSaver app with one
-# seeded bug per variant. agent-bench hunts every variant (about 15 min).
+# seeded bug per variant. agent-bench hunts every variant (about 27 min).
 miniagent: targets/miniagent/.venv/bin/python
 targets/miniagent/.venv/bin/python: targets/miniagent/requirements.txt
 	uv venv -q --allow-existing --python 3.12 targets/miniagent/.venv
