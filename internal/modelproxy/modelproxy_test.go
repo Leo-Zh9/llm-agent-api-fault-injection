@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -358,5 +359,23 @@ func TestUnfinishedLedgerLineIsDropped(t *testing.T) {
 	}
 	if sum, err := l.spent(); err != nil || sum != 10 {
 		t.Fatalf("spent %v, %v", sum, err)
+	}
+}
+
+// A crash fault kills the service while it is still sending. That is no model
+// call, and must not leave the run without a verdict.
+func TestHalfSentRequestIsNotAnError(t *testing.T) {
+	s := newSetup(t)
+	_, sess := s.session(Replay)
+	c, err := net.Dial("tcp", strings.TrimPrefix(sess.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(c, "POST /v1/messages HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{\"model\":")
+	time.Sleep(100 * time.Millisecond)
+	c.Close()
+	sess.Close()
+	if _, misses, _, err := sess.Report(); err != nil || misses != 0 {
+		t.Fatalf("misses %d, err %v", misses, err)
 	}
 }

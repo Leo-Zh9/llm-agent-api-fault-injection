@@ -320,7 +320,14 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
-		s.fail(w, err)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			s.fail(w, err)
+			return
+		}
+		// The service died while sending, as under a crash fault: there is no
+		// model call to judge, so the run keeps its verdict.
+		reject(w, err.Error())
 		return
 	}
 	var req map[string]any
