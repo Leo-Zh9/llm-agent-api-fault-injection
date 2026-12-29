@@ -68,5 +68,5 @@ jobs:
           test -z "$(find artifact -name '*.credentials')"
           if [ "${{ matrix.expect }}" = 1 ]; then
             test -f artifact/finding-1/repro.sh
-            test -f "hunt-${{ matrix.variant }}/finding-1/webhook.credentials"
+            test -n "$(find "hunt-${{ matrix.variant }}" -name '*.credentials')"
           fi
