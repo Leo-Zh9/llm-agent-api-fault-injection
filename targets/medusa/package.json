@@ -1,0 +1,10 @@
+{
+  "name": "stutter-medusa-app",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "@medusajs/cli": "0.0.0",
+    "@medusajs/framework": "0.0.0",
+    "@medusajs/medusa": "0.0.0"
+  }
+}

@@ -14,3 +14,7 @@ _site/
 targets/*/claude-cassette.jsonl
 targets/*/claude-trace.jsonl
 scripts/study/cassettes/
+targets/*/ci.json
+targets/*/ci-canary.json
+# decrypted unattended results: unreported bugs, never commit
+hunt-results/
