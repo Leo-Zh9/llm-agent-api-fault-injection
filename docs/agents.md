@@ -100,6 +100,7 @@ Each query returns one integer. They run on the database after the fault-free ru
 - In a faulted run a repeated correct call is not the model's error, because the app has to withstand it. A call left out after the model was asked something new is reported as **model or fault**.
 - Without `decided_by`, a violation next to any deviation is reported as **model or application** or **model or fault**.
 - If the model and the application both err on the same assertion, it is reported as the model's.
+- If a fault changes the value of an assertion the model had already broken, the changed violation is reported as the fault's.
 
 Errors from stutter, the service or the database are tool errors, not violations.
 
@@ -121,7 +122,9 @@ Three configs in `targets/miniagent` use checks. Each has a correct app and seed
 
 - runs seven of the twelve bugs, once each;
 - does not run `claim-before-refund`, `receipt-after-refund`, `done-before-run`, `claim-before-ship` or `receipt-after-ship`;
-- crashes the correct apps only on their last request. The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
+- crashes the correct apps only on their last request.
+
+The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
 
 ## Configuration
 
