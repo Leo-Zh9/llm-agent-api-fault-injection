@@ -1,0 +1,52 @@
+{
+  "name": "kriasoft/react-starter-kit @ main",
+  "dir": "../../.targets/react-starter-kit/apps/api",
+  "start": [
+    "sh",
+    "-c",
+    "export DATABASE_URL=\"postgres://postgres:postgres@${STUTTER_DB#postgres://postgres@}\" API_ORIGIN=\"http://127.0.0.1:$PORT\"; exec bun run --env-file ../../.env ./dev.ts"
+  ],
+  "env": [
+    "STUTTER_DB={DATABASE_URL}",
+    "PORT={PORT}",
+    "APP_NAME=Example",
+    "APP_ORIGIN=http://{ADDR}",
+    "ENVIRONMENT=development",
+    "BETTER_AUTH_SECRET=stutter_local_auth_secret_0123456789",
+    "RESEND_API_KEY=re_offline_never_used",
+    "RESEND_EMAIL_FROM=onboarding@example.test",
+    "STRIPE_SECRET_KEY=sk_test_offline_never_used",
+    "STRIPE_WEBHOOK_SECRET=whsec_stutter_local",
+    "STRIPE_STARTER_PRICE_ID=price_prod_basic",
+    "STRIPE_PRO_PRICE_ID=price_prod_plus",
+    "WRANGLER_SEND_METRICS=false"
+  ],
+  "health": "/api/health",
+  "start_timeout": "30s",
+  "prepare": {
+    "migrate_cmd": [
+      "sh",
+      "-c",
+      "cd ../../packages/db && exec bun --bun run drizzle-kit migrate"
+    ],
+    "migrate_env": [
+      "DATABASE_URL={DATABASE_URL}"
+    ],
+    "seed_file": "fixtures-main.sql"
+  },
+  "schemas": [
+    "public"
+  ],
+  "ignore": [
+    "subscription.id"
+  ],
+  "webhooks": {
+    "prefix": "/api/auth/stripe/webhook",
+    "signing": "stripe",
+    "secret": "whsec_stutter_local",
+    "retry": "non-2xx",
+    "max_attempts": 5,
+    "object_path": "data.object.customer"
+  },
+  "trace": "trace.jsonl"
+}

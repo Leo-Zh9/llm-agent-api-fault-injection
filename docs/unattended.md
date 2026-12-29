@@ -1,0 +1,43 @@
+# Unattended hunting
+
+[.github/workflows/hunt.yml](../.github/workflows/hunt.yml) runs `stutter hunt` against real apps on GitHub-hosted runners. It is plain scripts: no model, no API key, no secrets, nothing to pay for.
+
+**When it runs.** Every six hours, on push to `hunt/**`, and by hand (`gh workflow run hunt.yml`, add `-f force=true` to rerun everything). The schedule and the manual trigger work only once the workflow is on `main`. GitHub turns schedules off after 60 days without activity in the repository; re-enable the workflow on the Actions tab, or push a commit before then.
+
+**What a run does, per target.** It takes the newest commit of the upstream default branch. If that commit and this repository's harness code were both checked before, it stops there. Otherwise it builds the app, records a fresh trace, checks that the handler actually changed the database, and runs every single fault.
+
+| Result | Meaning |
+|---|---|
+| pass | every fault that fired ended in the same state as the clean run |
+| fail | some did not. Read the report before believing it |
+| BROKEN | the harness could not build, boot or finish. Nothing was checked. The job is red and is retried once a day |
+
+"Passed" plus "failed" can be less than "schedules run": some crash points never fire, or give a different result on the second try, and are counted as neither.
+
+**Targets.** wasp-lang/open-saas (main, and [PR 802](https://github.com/wasp-lang/open-saas/pull/802) while it is open), kriasoft/react-starter-kit, nextjs/saas-starter, boxyhq/saas-starter-kit, talivia-group/talivia, getpaykit/paykit, stripe/sync-engine. Build steps are in [scripts/hunt/target.sh](../scripts/hunt/target.sh).
+
+open-saas reads subscriptions back from Stripe while handling a webhook. The harness points the Stripe client at [a local stand-in](../targets/open-saas/fake-stripe.mjs) that answers with the final state of every subscription, so it says nothing about races between two of those reads.
+
+## Reading results
+
+Public logs show only the target, commit, schedules run and counts. Full reports, repro scripts and build logs are encrypted to [.github/findings-cert.pem](../.github/findings-cert.pem). With the matching private key at `~/.stutter/findings-key.pem`:
+
+```bash
+scripts/fetch-findings.sh          # newest result per target, into hunt-results/
+less hunt-results/open-saas/hunt/REPORT.md
+less hunt-results/sync-engine/run.log   # why something is BROKEN
+```
+
+Artifacts last 90 days. Keep a copy of the key: without it the reports cannot be read. To replace it, make a new pair and commit the certificate:
+
+```bash
+openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=stutter-findings \
+  -keyout ~/.stutter/findings-key.pem -out .github/findings-cert.pem
+chmod 600 ~/.stutter/findings-key.pem
+```
+
+A failure count is not a bug report. Before filing anything, reproduce it on the upstream's current branch and check its issues and PRs, as in [findings-log.md](findings-log.md).
+
+## Third-party code
+
+The app being tested is run as a separate user with no sudo and an empty environment. The workflow token is read-only and no job saves a cache.
