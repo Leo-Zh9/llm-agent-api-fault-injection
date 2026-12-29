@@ -87,6 +87,6 @@ Measured on this repository's CI ([run](https://github.com/Leo-Zh9/llm-agent-api
 | correct | 242 | 0 | 32 s | 61 s |
 | `BUG=webhook-stale-overwrite` | 242 | 5, each shrunk and verified | 65 s | 90 s |
 
-Your time depends on the length of the trace and how fast your service starts, because every run uses a new database and a new process. Hunts of the real apps here, with 16 webhooks and Node or Bun servers, took 2 to 23 minutes on a 10-core laptop.
+Your time depends on the length of the trace and how fast your service starts, because every run uses a new database and a new process. Hunts of the real web apps here, with 16 to 19 webhooks and Node or Bun servers, took from 16 seconds to 22 minutes on a 10-core laptop.
 
 The action is tested on `ubuntu-latest` only, by the `action` job in [ci.yml](../.github/workflows/ci.yml).
