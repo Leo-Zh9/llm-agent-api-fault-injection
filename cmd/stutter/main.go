@@ -96,29 +96,36 @@ func record(ctx context.Context, root string, args []string) {
 	must(cfg.PrepareTemplate(ctx, env, tpl, extra))
 	db, err := env.Clone(ctx, tpl)
 	must(err)
-	defer env.Drop(ctx, db)
+	ok := func(err error) { // fail exits without running defers
+		if err != nil {
+			env.Drop(ctx, db)
+			fail(err.Error())
+		}
+	}
 	dbFor := target.DB{DSN: env.DSN(db), URL: env.URL(db), SocketURL: env.SocketURL(db)}
 	modelDone := func() error { return nil }
 	if cfg.Model != nil {
 		url, done, err := cfg.StartModel(tpl)
-		must(err)
+		ok(err)
 		modelDone = done
 		dbFor.Vars = map[string]string{"{MODEL_URL}": url}
 	}
 	proc, err := target.Start(ctx, cfg.Spec(extra), dbFor)
-	must(err)
-	defer proc.Stop()
+	ok(err)
 	up, _ := url.Parse(proc.BaseURL)
 	var supplied []string
 	for h := range cfg.Headers {
 		supplied = append(supplied, h)
 	}
-	if cfg.Webhooks.Header != "" {
+	if cfg.Webhooks.Header != "" && cfg.Webhooks.Signing != "" {
 		supplied = append(supplied, cfg.Webhooks.Header)
 	}
 	rec := trace.NewRecorder(up, cfg.Webhooks.Prefix, supplied...)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
-	must(err)
+	if err != nil {
+		proc.Stop()
+	}
+	ok(err)
 	go http.Serve(l, rec)
 	proxy := "http://" + l.Addr().String()
 	for i, a := range workload {
@@ -131,6 +138,7 @@ func record(ctx context.Context, root string, args []string) {
 	// Waits for replies still being paid for.
 	proc.Stop()
 	modelErr := modelDone()
+	env.Drop(ctx, db)
 	if modelErr != nil && cfg.Proxy() != nil {
 		fail("model: " + modelErr.Error())
 	}
@@ -140,6 +148,9 @@ func record(ctx context.Context, root string, args []string) {
 	must(err)
 	entries := rec.Entries()
 	must(trace.Write(*out, entries))
+	if len(entries) == 0 {
+		fail("the workload sent nothing through the proxy; have it use {proxy} as the service's base URL")
+	}
 	fmt.Printf("recorded %d requests to %s\n", len(entries), *out)
 }
 
