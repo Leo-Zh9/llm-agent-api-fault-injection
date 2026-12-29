@@ -90,7 +90,7 @@ Two distinct root causes. Cause 2 drops a business row: the approved `memories` 
 
 ## Held-commit re-run (after the blind phase)
 
-Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), fixtures, model script and trace were then hunted again with `-lanes 3`. The owner's go-ahead to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/forge/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/forge/hunt-holds/results.json). The hunt took 3785 s.
+Not part of the blind protocol. After the blind results were pushed, `concurrent(#n@commitK)` was added to stutter ([faults.md](../faults.md#holding-at-a-commit)) because `concurrent` had never fired here. The same pinned commit, config (plus `"holds": true`), fixtures, model script and trace were then hunted again with `-lanes 3`. The approval to fix concurrency covered this re-run. The source had already been read by then. Results: [hunt-holds/REPORT.md](../../targets/agents/forge/hunt-holds/REPORT.md), [hunt-holds/results.json](../../targets/agents/forge/hunt-holds/results.json). The hunt took 3785 s.
 
 | Fault | Schedules | Fired | Not fired | Nondetermined | Changed the final state |
 |---|---|---|---|---|---|
