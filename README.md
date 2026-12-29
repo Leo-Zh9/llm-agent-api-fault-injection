@@ -178,3 +178,7 @@ internal/shrink    ddmin
 internal/bench     minipay measurement suite, writes results/
 targets/           minipay, miniagent, the real targets above, Formance's mutants, the Stripe workload
 ```
+
+## License
+
+[Apache-2.0](LICENSE).
