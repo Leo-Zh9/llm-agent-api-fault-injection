@@ -263,7 +263,7 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	}
 	must(hunt.Write(*out, res))
 	fmt.Print(hunt.Markdown(res))
-	if len(res.Findings) > 0 {
+	if len(res.Findings) > 0 || res.Checks.Failed() {
 		exit(1)
 	}
 }
@@ -296,6 +296,14 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed}
 	must(r.CheckStable(ctx))
 	failed := 0
+	normal := r.Normal(replay.Full(tr).Seqs)
+	for _, d := range normal.Deviations {
+		fmt.Println("fault-free run, model: " + d)
+	}
+	for _, v := range normal.Normal() {
+		failed++
+		fmt.Println("fault-free run: " + v.String())
+	}
 	for i := 0; i < *n; i++ {
 		o := r.Check(ctx, replay.Full(tr, faults...), *seed+int64(i))
 		if o.Err != "" {
@@ -309,8 +317,11 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			}
 			fmt.Printf("  %s: %s\n", label, strings.Join(o.Why, "; "))
 		}
-		if o.Failed {
+		if o.Failed || len(o.Violations) > 0 {
 			failed++
+		}
+		for _, v := range o.Violations {
+			fmt.Println("  " + v.String())
 		}
 		for _, d := range o.Diff {
 			fmt.Printf("  %s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)

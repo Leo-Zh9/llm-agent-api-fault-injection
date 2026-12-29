@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Leo-Zh9/stutter/internal/agentstub"
+	"github.com/Leo-Zh9/stutter/internal/check"
 	"github.com/Leo-Zh9/stutter/internal/modelproxy"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
 	"github.com/Leo-Zh9/stutter/internal/pgenv"
@@ -168,6 +169,8 @@ type Config struct {
 	Proxy *modelproxy.Proxy
 	// RequestTimeout bounds one request to the service (default 10s).
 	RequestTimeout time.Duration
+	// Checks, when set, are evaluated on the database after the run.
+	Checks *check.Spec
 	// InterruptSQL names the interrupt pending on thread $1 (any text that
 	// identifies it), or returns NULL or '' when none is pending. Default:
 	// LangGraph's Postgres checkpointer.
@@ -224,8 +227,14 @@ type Result struct {
 	ModelCalls  int
 	ModelMisses int
 	MissReason  string
-	Err         error
-	Took        time.Duration
+	// Report holds the state checks' verdict (Config.Checks).
+	Report check.Report
+	// Scripted lists the scripted model's answers, in arrival order.
+	Scripted []agentstub.Call
+	// Completed: every request ended with a 2xx.
+	Completed bool
+	Err       error
+	Took      time.Duration
 }
 
 // ErrModel marks a run in which a model call was refused or failed.
@@ -298,6 +307,8 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			dbFor.DSN, dbFor.SocketURL = dbFor.URL, dbFor.URL
 		}
 	}
+	var made []check.Call
+	var prompts []string
 	var stub *agentstub.Server
 	if cfg.Model != nil {
 		stub, err = agentstub.Start(cfg.Model)
@@ -426,6 +437,7 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	if cfg.ObserveCommits {
 		res.Pending = map[int]PendingObs{}
 	}
+	res.Completed = true
 	for _, q := range order {
 		e := bySeq[q]
 		var r response
@@ -472,8 +484,11 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 		case conc[q]:
 			r, fired, err = c.concurrent(ctx, e)
 		case lost[q]:
-			c.once(ctx, e) // completes on the server; the sender never sees it
-			fired = true
+			// It completes on the server and the sender never sees it. An
+			// attempt that got no answer, such as one that timed out, may
+			// still be running: that is another fault.
+			_, lostErr := c.once(ctx, e)
+			fired = lostErr == nil
 			r, err = c.send(ctx, e, 2)
 		default:
 			r, err = c.send(ctx, e, 1)
@@ -508,13 +523,19 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 			res.Pending[q] = PendingObs{Before: c.resume.before != "", After: after != "" && after != c.resume.before}
 		}
 		c.resume = nil
+		res.Completed = res.Completed && r.status >= 200 && r.status < 300
 		c.learn(e, r)
 	}
 	proc.Stop()
 	if stub != nil {
 		calls := stub.Calls()
+		res.Scripted = calls
 		res.ModelCalls = len(calls)
 		for _, cl := range calls {
+			prompts = append(prompts, cl.Conv)
+			for _, tc := range cl.Issued {
+				made = append(made, toolCall(tc.Name, []byte(tc.Args)))
+			}
 			if cl.Miss != "" {
 				if res.ModelMisses == 0 {
 					res.MissReason = cl.Miss
@@ -526,6 +547,10 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	if claude != nil {
 		claude.Close()
 		res.ModelCalls, res.ModelMisses, res.MissReason, _ = claude.Report()
+		prompts = claude.Asked()
+		for _, tc := range claude.Issued() {
+			made = append(made, toolCall(tc.Name, tc.Input))
+		}
 	}
 	if px != nil {
 		res.Commits, res.BgCommits = px.Commits()
@@ -547,9 +572,22 @@ func run(ctx context.Context, cfg Config, tr []trace.Entry, s Schedule, seed int
 	if claude != nil {
 		st.Opaque = claude.Minted()
 	}
+	if cfg.Checks != nil {
+		vs, err := cfg.Checks.Evaluate(ctx, conn)
+		if err != nil {
+			return Result{Err: err}
+		}
+		res.Report = cfg.Checks.Report(vs, made, prompts)
+	}
 	res.State = st
 	res.Canon, res.Err = oracle.Canonicalize(st, cfg.Oracle)
 	return res
+}
+
+func toolCall(name string, args []byte) check.Call {
+	c := check.Call{Name: name}
+	json.Unmarshal(args, &c.Args)
+	return c
 }
 
 func schemas(cfg Config) []string {

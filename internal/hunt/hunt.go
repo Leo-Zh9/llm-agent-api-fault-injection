@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Leo-Zh9/stutter/internal/check"
 	"github.com/Leo-Zh9/stutter/internal/config"
 	"github.com/Leo-Zh9/stutter/internal/explore"
 	"github.com/Leo-Zh9/stutter/internal/oracle"
@@ -62,7 +63,26 @@ type Result struct {
 	Crash             *explore.CrashSpace `json:"crash,omitempty"`
 	Inference         *oracle.Inference   `json:"id_inference,omitempty"`
 	Findings          []Finding           `json:"findings"`
-	Seconds           float64             `json:"seconds"`
+	// Checks is set when the config declares state checks.
+	Checks  *Checks `json:"state_checks,omitempty"`
+	Seconds float64 `json:"seconds"`
+}
+
+// Checks is what the config's state checks found.
+type Checks struct {
+	Normal check.Report `json:"normal_run"`
+	// Faulted lists each fired, deterministic schedule that broke a check.
+	Faulted []Broken `json:"faulted_runs,omitempty"`
+}
+
+type Broken struct {
+	Fault      string            `json:"fault"`
+	Violations []check.Violation `json:"violations"`
+}
+
+// Failed reports whether any check broke.
+func (c *Checks) Failed() bool {
+	return c != nil && (len(c.Normal.Violations) > 0 || len(c.Faulted) > 0)
 }
 
 type Tally struct {
@@ -115,6 +135,9 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 	}
 
 	res.Inference = r.Inference()
+	if cfg.Checks != nil {
+		res.Checks = &Checks{Normal: r.Normal(replay.Full(tr).Seqs)}
+	}
 	// One observation pass serves crash points, held commits and resume
 	// rules: it counts commit points per request and records whether an
 	// interrupt was pending around each resume.
@@ -161,7 +184,7 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 		if o2.Err != "" || o2.Diverged {
 			return o2
 		}
-		if o2.Diverged || !o2.Fired || o2.Failed != o.Failed || fmt.Sprint(o2.Diff) != fmt.Sprint(o.Diff) {
+		if o2.Diverged || !o2.Fired || o2.Failed != o.Failed || fmt.Sprint(o2.Diff, o2.Violations) != fmt.Sprint(o.Diff, o.Violations) {
 			nondet[i] = true
 		}
 		return o
@@ -200,6 +223,9 @@ func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir stri
 			continue
 		}
 		tl.Fired++
+		if res.Checks != nil && len(o.Violations) > 0 {
+			res.Checks.Faulted = append(res.Checks.Faulted, Broken{singles[i].String(), o.Violations})
+		}
 		if o.Failed {
 			tl.Failed++
 			failing = append(failing, o)
@@ -491,6 +517,24 @@ func Markdown(r *Result) string {
 	fmt.Fprintf(&b, "\nNo-op reorder pairs (dropping both events leaves the state unchanged, so their pass says nothing about ordering): %d.\n\n", len(r.NoOpPairs))
 	if len(r.RetriedAfterError) > 0 {
 		fmt.Fprintf(&b, "Run twice after a tool error in their first run, such as a request timeout: %s. Each is counted by its second run.\n\n", strings.Join(r.RetriedAfterError, ", "))
+	}
+	if c := r.Checks; c != nil {
+		b.WriteString("## State checks\n\n")
+		if !c.Failed() {
+			b.WriteString("Every check held after the fault-free run and after every fired, deterministic faulted run.\n\n")
+		}
+		for _, d := range c.Normal.Deviations {
+			fmt.Fprintf(&b, "- fault-free run, model: %s\n", d)
+		}
+		for _, v := range c.Normal.Normal() {
+			fmt.Fprintf(&b, "- fault-free run: %s\n", v)
+		}
+		for _, f := range c.Faulted {
+			for _, v := range f.Violations {
+				fmt.Fprintf(&b, "- %s: %s\n", f.Fault, v)
+			}
+		}
+		b.WriteString("\n")
 	}
 	// Group findings by the state change they cause.
 	effects := map[string][]int{}

@@ -1,0 +1,2 @@
+{"seq":0,"kind":"api","method":"POST","path":"/chat","headers":{"Content-Type":"application/json"},"body":{"thread_id":"t-ada","message_id":"s-1","text":"Please ship order 1001: 2 widgets (WID), 1 gadget (GAD) and 3 cables (CAB)"},"status":200,"resp_body":{"thread_id":"t-ada","reply":"","status":"awaiting_approval"}}
+{"seq":1,"kind":"api","method":"POST","path":"/threads/t-ada/approve","headers":{"Content-Type":"application/json"},"body":{"decision":"approve"},"status":200,"resp_body":{"thread_id":"t-ada","reply":"Order 1001 has shipped.","status":"done"}}

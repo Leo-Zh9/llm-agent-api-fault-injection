@@ -69,6 +69,63 @@ A recorded reply is served with the current run's values in place of the recorde
 
 [targets/miniagent/stutter.claude.json](../targets/miniagent/stutter.claude.json) runs miniagent this way; [usage.md](usage.md#claude-recorded-and-replayed) has the commands.
 
+## State checks
+
+The oracle compares a faulted run with the fault-free run, so it cannot see a defect that every run has, and it does not say what a correct state is. A config can declare that under `checks` ([internal/check](../internal/check/check.go)):
+
+```json
+"checks": {
+  "read_tools": ["lookup_order"],
+  "calls": [{"name": "issue_refund", "args": {"order_id": 1003, "amount_cents": 2000}}],
+  "state": [
+    {"name": "one refund for order 1003", "kind": "action", "sql": "SELECT count(*) FROM refunds WHERE order_number = 1003", "want": 1},
+    {"name": "refund receipt queued", "kind": "record", "sql": "SELECT count(*) FROM outbox WHERE kind = 'refund_email'", "want": 1}
+  ]
+}
+```
+
+Each query returns one integer. They run on the database after the fault-free run and after every faulted run. No model judges the result.
+
+| Violation | When |
+|---|---|
+| missing action | an `action` count is below `want` |
+| duplicate action | an `action` or `record` count is above a `want` over 0 |
+| lost approval or receipt | a `record` count is below `want` |
+| wrong state | a `state` value differs, or something with `want` 0 happened |
+
+`calls` lists the tool calls a correct model makes; only the arguments named are compared, lists in any order, and `read_tools` are ignored. Each assertion's `decided_by` names the declared tools or arguments (`issue_refund.amount_cents`) that can make it fail; `[]` means none can.
+
+- A violation is a **model failure** only if a call differs from that list in something that decides the assertion.
+- Otherwise one in the fault-free run is an **application failure**, and one that only a faulted run has is the **fault's**.
+- In a faulted run a repeated correct call is not the model's error, because the app has to withstand it. A call left out after the model was asked something new is reported as **model or fault**.
+- Without `decided_by`, a violation next to any deviation is reported as **model or application** or **model or fault**.
+- If the model and the application both err on the same assertion, it is reported as the model's.
+- If a fault changes the value of an assertion the model had already broken, the changed violation is reported as the fault's.
+
+Errors from stutter, the service or the database are tool errors, not violations.
+
+`hunt` and `check` report violations and exit 1 on any. They do not change what the oracle counts as a finding, and `explore` does not report them.
+
+### Environments
+
+Three configs in `targets/miniagent` use checks. Each has a correct app and seeded bugs (`BUG=`):
+
+| Config | Scenario | duplicate | missing | wrong state | lost approval or receipt |
+|---|---|---|---|---|---|
+| `refund.stutter.json` | a partial refund, approved | `approval-no-claim` | `claim-before-refund` | `refund-order-total` | `receipt-after-refund` |
+| `support.stutter.json` | a note, then a refund that is rejected | `chat-no-dedupe` | `done-before-run` | `reject-ignored` | `reject-not-recorded` |
+| `inventory.stutter.json` | a three-item shipment, approved | `ship-no-claim` | `claim-before-ship` | `stock-before-claim` | `receipt-after-ship` |
+
+`refund-order-total`, `reject-ignored` and `reject-not-recorded` already fail in the fault-free run. The others need a double submit or a crash. An advertising-budget environment is not included: it would depend on a third-party app, and none was fetched or run.
+
+`make test` runs all twelve seeded bugs ten times each ([env_test.go](../internal/explore/env_test.go)). **CI does not.** It sets `STUTTER_ENV_FAST=1` to keep its run time down, which:
+
+- runs seven of the twelve bugs, once each;
+- does not run `claim-before-refund`, `receipt-after-refund`, `done-before-run`, `claim-before-ship` or `receipt-after-ship`;
+- crashes the correct apps only on their last request.
+
+The fault-free against faulted study over these environments is in [scripts/study](../scripts/study/PROTOCOL.md).
+
 ## Configuration
 
 ```json

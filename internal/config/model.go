@@ -24,9 +24,6 @@ func (c *Config) loadModel() error {
 		c.script = sc
 		return err
 	}
-	if v := os.Getenv("STUTTER_MODEL_MODE"); v != "" {
-		m.Mode = v
-	}
 	if m.Mode == "" {
 		return errors.New("needs a script, or a mode (record or replay) and a cassette")
 	}
@@ -90,6 +87,14 @@ func anthropicKey() (string, error) {
 // ErrUncovered reports a run that asked something the script or recording does
 // not have. Refusals and upstream errors are not wrapped in it.
 var ErrUncovered = errors.New("model run not covered")
+
+// UseModel replaces the config's model, such as a script with recorded Claude
+// replies. The caller's mode stands: STUTTER_MODEL_MODE only overrides the
+// mode written in a config file.
+func (c *Config) UseModel(m Model) error {
+	c.Model, c.script, c.proxy = &m, nil, nil
+	return c.loadModel()
+}
 
 // Proxy is the Claude proxy, if the config uses one.
 func (c *Config) Proxy() *modelproxy.Proxy { return c.proxy }

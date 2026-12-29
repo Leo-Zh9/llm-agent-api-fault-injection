@@ -250,6 +250,29 @@ type Session struct {
 	// rewritten is set once a recorded reply holding thinking was served: its
 	// thinking no longer matches the history the service sends back.
 	rewritten bool
+	issued    []ToolCall
+	asked     []string
+}
+
+// Asked returns the match key of every request seen: equal keys are the same
+// prompt.
+func (s *Session) Asked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.asked...)
+}
+
+// Issued returns the tool calls of every reply served, in order.
+func (s *Session) Issued() []ToolCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]ToolCall(nil), s.issued...)
+}
+
+func (s *Session) issue(calls []ToolCall) {
+	s.mu.Lock()
+	s.issued = append(s.issued, calls...)
+	s.mu.Unlock()
 }
 
 // Start listens on 127.0.0.1.
@@ -351,6 +374,9 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stream, _ := req["stream"].(bool)
 	key, values := matchKey(req, s.p.opts.Normalize, s.bands, time.Now())
+	s.mu.Lock()
+	s.asked = append(s.asked, key)
+	s.mu.Unlock()
 	entry, release := s.p.claim(key)
 	if entry != nil {
 		s.p.count(func(st *Stats) { st.Cached++ })
@@ -457,6 +483,7 @@ func (s *Session) serve(w http.ResponseWriter, e *Entry, values []string, stream
 		repl[c] = newCalls[i]
 	}
 	s.mint(newMsg, newCalls)
+	s.issue(e.ToolCalls)
 	if thinking {
 		s.mu.Lock()
 		s.rewritten = true
@@ -621,6 +648,7 @@ func (s *Session) forward(w http.ResponseWriter, r *http.Request, body []byte, r
 	}
 	msg, calls, _ := s.ids(message)
 	s.mint(msg, calls)
+	s.issue(e.ToolCalls)
 	if err := p.save(e); err != nil {
 		s.note(fmt.Errorf("cassette: %w", err))
 	}

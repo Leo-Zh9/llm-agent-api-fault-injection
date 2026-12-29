@@ -37,6 +37,7 @@ Describe the service in a `stutter.json`.
 | `webhooks.signing` | `stripe` signs each delivery at send time (`t=...,v1=HMAC-SHA256`), since recorded signatures expire after 300 s. |
 | `webhooks.retry` | `5xx` (default) or `non-2xx`. Stripe retries any non-2xx. A diff only counts after the provider's retries are used up. |
 | `ignore` | `table.column` values the oracle should skip, or a path inside a JSON column (`table.column.key.key`, `[]` for array elements) such as a nonce or a signature. stutter names any columns that are needed: see the false-alarm guard in [oracle.md](oracle.md). |
+| `checks` | What a correct final state is, as SQL queries and expected values: see [agents.md](agents.md#state-checks). |
 | `generated` | `table.column` ids the application mints itself (a `uuid4()` in app code, so no column default shows it). They are compared like database-generated ids: a copy of one elsewhere becomes a reference, and two runs that differ only in those ids compare equal. |
 
 Placeholders, usable in `start`, `env` and `prepare.migrate_*`:

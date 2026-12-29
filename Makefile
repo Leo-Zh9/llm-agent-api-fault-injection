@@ -42,7 +42,7 @@ agent-bench: pg build miniagent
 	./scripts/agent-bench.sh
 
 test: pg build
-	STUTTER_REQUIRE_PG=1 $(GO) test ./... -count=1
+	STUTTER_REQUIRE_PG=1 $(GO) test ./... -count=1 -timeout 30m
 
 stop:
 	@$$(cat .pgbin)/pg_ctl -D .pgdata stop -m fast
