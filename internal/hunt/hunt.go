@@ -654,8 +654,16 @@ func Markdown(r *Result) string {
 	}
 	fmt.Fprintf(&b, "## Findings: %d distinct minimal reproductions\n\n", len(r.Findings))
 	for _, f := range r.Findings {
-		fmt.Fprintf(&b, "### Finding %d\n\nReproduced in %d of %d fresh replays and by repro.sh (curl, fresh databases; -1 = needs the wire proxy (crash or held commit), not scriptable) %d of %d times; 1-minimal: %v (%d single removals could not fire and count as passing). Reached from %d single-fault schedules: %s.\n\n```\n%s\n```\n\nDelivery order: %s\n\nState diff (+ only in the faulted run, - only in the in-order run):\n\n```\n",
-			f.ID, f.Replayed, f.ReplayOf, f.CurlRepro, f.ReplayOf, f.OneMinimal, f.Unjudged, len(f.FoundBy), strings.Join(f.FoundBy, ", "), strings.Join(f.Steps, "\n"), strings.Join(f.Delivery, ", "))
+		curl := fmt.Sprintf("and %d of %d times by repro.sh (curl, fresh databases)", f.CurlRepro, f.ReplayOf)
+		if f.CurlRepro < 0 { // a crash or a held commit, see needsProxy
+			var faults []string
+			for _, x := range f.Minimal.Faults {
+				faults = append(faults, x.String())
+			}
+			curl = fmt.Sprintf("(repro.sh cannot reproduce this one, which needs stutter's wire proxy; replay it with `stutter check -fault '%s'` and the same -config and -env)", strings.Join(faults, ","))
+		}
+		fmt.Fprintf(&b, "### Finding %d\n\nReproduced in %d of %d fresh replays %s; 1-minimal: %v (%d single removals could not fire and count as passing). Reached from %d single-fault schedules: %s.\n\n```\n%s\n```\n\nDelivery order: %s\n\nState diff (+ only in the faulted run, - only in the in-order run):\n\n```\n",
+			f.ID, f.Replayed, f.ReplayOf, curl, f.OneMinimal, f.Unjudged, len(f.FoundBy), strings.Join(f.FoundBy, ", "), strings.Join(f.Steps, "\n"), strings.Join(f.Delivery, ", "))
 		for _, d := range f.Diff {
 			fmt.Fprintf(&b, "%s %s x%d %s\n", d.Sign, d.Table, d.Count, d.Row)
 		}
