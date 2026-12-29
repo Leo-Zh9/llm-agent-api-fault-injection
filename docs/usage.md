@@ -89,6 +89,8 @@ Before any fault, the trace is replayed as recorded. If a response status differ
 
 `explore` and `hunt` also exit 2 when nothing in the trace may be retried, since they would have nothing to test.
 
+A hunt into a directory that already has findings first removes the files stutter wrote into its `finding-N/` folders, and nothing else.
+
 Each `finding-N/` holds `repro.sh` with one body and one header file per request. They carry the recorded credentials and are readable by their owner only. The GitHub Action uploads them with the report unless `upload` is `false`. `repro.sh` sends recorded ids and tokens as they were: a request that depends on an id the service minted during the run may not reproduce with curl.
 
 Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` stutter itself failed.
