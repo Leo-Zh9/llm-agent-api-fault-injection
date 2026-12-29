@@ -292,6 +292,20 @@ func (c *Config) ResolvedHeaders() map[string]string {
 	return out
 }
 
+// HeaderEnv is the NAME=value of every variable the static headers refer to. A
+// repro.sh expands them itself, and they are often credentials, which it does
+// not inherit.
+func (c *Config) HeaderEnv() []string {
+	var out []string
+	for _, v := range c.Headers {
+		os.Expand(v, func(name string) string {
+			out = append(out, name+"="+os.Getenv(name))
+			return ""
+		})
+	}
+	return out
+}
+
 // Script is the loaded model script, if any.
 func (c *Config) Script() *agentstub.Script { return c.script }
 

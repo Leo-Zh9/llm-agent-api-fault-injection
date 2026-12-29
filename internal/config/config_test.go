@@ -74,3 +74,16 @@ func TestResumeThreadMustNameAWildcard(t *testing.T) {
 		}
 	}
 }
+
+// repro.sh stops on an unset variable, so it needs the ones its headers name
+// even when they look like credentials.
+func TestHeaderEnvNamesTheHeadersVariables(t *testing.T) {
+	t.Setenv("APP_TOKEN", "secret")
+	c, err := Load(write(t, `{"start":["x"],"prepare":{"schema_file":"s.sql"},"headers":{"Authorization":"Bearer ${APP_TOKEN}"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.HeaderEnv(); len(got) != 1 || got[0] != "APP_TOKEN=secret" {
+		t.Fatalf("got %q", got)
+	}
+}

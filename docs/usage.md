@@ -52,7 +52,7 @@ Placeholders, usable in `start`, `env` and `prepare.migrate_*`:
 
 The service runs in its own process group, and all of it is killed between runs.
 
-Services, `prepare` commands, repro scripts and the `record` workload inherit your environment except variables whose names look like credentials (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `ANTHROPIC_*`, `OPENAI_*` and similar). Declare what the service needs in `env`, or name inherited variables to let through in `STUTTER_PASS_ENV=NAME,NAME`. This guards against accidental leaks and is not a sandbox: the filter goes by name, so a secret under another name or inside a URL is still passed on, and code under test runs as your user, so it can read your files and, on Linux, may read the environment of the `stutter` process. Run code you do not trust in a container or CI job that holds no secrets.
+Services, `prepare` commands, repro scripts and the `record` workload inherit your environment except variables whose names look like credentials (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `ANTHROPIC_*`, `OPENAI_*` and similar). Declare what the service needs in `env`, or name inherited variables to let through in `STUTTER_PASS_ENV=NAME,NAME`. A repro script also gets the variables that the config's `headers` name. This guards against accidental leaks and is not a sandbox: the filter goes by name, so a secret under another name or inside a URL is still passed on, and code under test runs as your user, so it can read your files and, on Linux, may read the environment of the `stutter` process. Run code you do not trust in a container or CI job that holds no secrets.
 
 Record a trace by pointing your workload, test suite or a script at the proxy:
 
