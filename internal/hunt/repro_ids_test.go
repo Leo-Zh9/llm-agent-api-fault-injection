@@ -101,7 +101,9 @@ func TestReproFollowsMintedIDs(t *testing.T) {
 				pay,
 			}
 			if mode == "faulted" {
-				want = append(want, pay)
+				for range duplicates {
+					want = append(want, pay)
+				}
 			}
 			if strings.Join(got, "\n") != strings.Join(want, "\n") {
 				t.Errorf("%s %s sent\n%s\nwant\n%s\nscript:\n%s", shell, mode, strings.Join(got, "\n"), strings.Join(want, "\n"), script)

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -517,6 +518,11 @@ func reproHeaders(cfg *config.Config, e trace.Entry) []byte {
 	return []byte(b.String())
 }
 
+// duplicates is how many copies repro.sh sends beside a request for a
+// concurrent fault. The replayer holds locks so that two attempts overlap; curl
+// cannot, and on a freshly started service one duplicate rarely does.
+const duplicates = 31
+
 // WriteRepro writes repro.sh plus a body and a header file per request. The
 // script is POSIX sh and curl. Where a request sends an id the service made up
 // in an earlier response, the file holds {idN} and the script reads the live
@@ -658,7 +664,14 @@ send() { ready "$1" "$2"; post "$3"; } # FILE PATH METHOD
 		case "send-twice":
 			fmt.Fprintf(&b, "  send %s\n  send %s\n", line(q), line(q))
 		case "send-concurrently":
-			fmt.Fprintf(&b, "  ready %d.json %s\n  post %s & post %s dup & wait\n", q, shellQuote(by[q].Path), by[q].Method, by[q].Method)
+			m := by[q].Method
+			fmt.Fprintf(&b, "  # One duplicate rarely lands in a gap of a few milliseconds, so send %d.\n", duplicates)
+			fmt.Fprintf(&b, "  ready %d.json %s\n  post %s &\n", q, shellQuote(by[q].Path), m)
+			fmt.Fprintf(&b, "  i=0; while [ $i -lt %d ]; do i=$((i+1)); post %s $i >/dev/null & done\n  wait\n", duplicates, m)
+			if slices.ContainsFunc(ids, func(x replay.Minted) bool { return x.Seq == q }) {
+				// As the replayer does: retry until the answer the ids come from is in.
+				fmt.Fprintf(&b, "  [ \"$(cat \"$tmp/code\")\" = %d ] || post %s\n", by[q].Status, m)
+			}
 		default:
 			fmt.Fprintf(&b, "  # %s: needs stutter's wire proxy; curl cannot stop a process at a commit\n  send %s\n", st.how, line(q))
 		}

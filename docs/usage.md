@@ -92,7 +92,7 @@ Before any fault, the trace is replayed as recorded. If a response status differ
 
 A hunt into a directory that already has findings first removes the files stutter wrote into its `finding-N/` folders, and nothing else.
 
-Each `finding-N/` holds `repro.sh` with one body and one header file per request. They carry the recorded credentials and are readable by their owner only. The GitHub Action uploads them with the report unless `upload` is `false`. `repro.sh` needs only `sh` and `curl`, plus `openssl` for signed webhooks. When a request sends an id or token that an earlier response made up, the script reads the live value from that response, as `stutter check` does. It reads JSON object fields only, and names in a comment any value it has to send as recorded. A fault that needs two requests to overlap is a race under curl, so the report counts how often the script reproduces it.
+Each `finding-N/` holds `repro.sh` with one body and one header file per request. They carry the recorded credentials and are readable by their owner only. The GitHub Action uploads them with the report unless `upload` is `false`. `repro.sh` needs only `sh` and `curl`, plus `openssl` for signed webhooks. When a request sends an id or token that an earlier response made up, the script reads the live value from that response, as `stutter check` does. It reads JSON object fields only, and names in a comment any value it has to send as recorded. A fault that needs two requests to overlap is a race under curl, so the script sends 31 duplicates at once and the report counts how often that reproduces it.
 
 Exit codes: `0` no fault changed the final state, `1` a failure was found and shrunk, `2` stutter itself failed.
 
