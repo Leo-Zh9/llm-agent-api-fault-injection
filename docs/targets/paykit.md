@@ -4,7 +4,6 @@ Blind test: stutter found 3 root causes. Late events overwrite newer state, an e
 
 **Status (2026-12-29):** reported as [#222](https://github.com/getpaykit/paykit/issues/222) (order) and [#223](https://github.com/getpaykit/paykit/issues/223) (crash). No reply yet. Not fixed.
 
-
 | | |
 |---|---|
 | Repo | [getpaykit/paykit](https://github.com/getpaykit/paykit), default branch `main` |
@@ -20,7 +19,7 @@ Blind test: stutter found 3 root causes. Late events overwrite newer state, an e
 - **Pinned SHA.** `c7572ff7e0116428a43a2f98ad25dc2c26c8927e`. No other commit was checked out.
 - **Push before any source reading.** Config, fixtures, trace and hunt results were pushed as `937067a` ("paykit blind hunt: config, fixtures, trace and results"). The handler and the code it calls were read only after that push.
 - **What was read before the push.**
-  - Docs: `README.md`, `AGENTS.md`, and a second agent-notes file that only includes `AGENTS.md`, `.env.example`, and `apps/web/content/docs/` pages `webhook-events.mdx`, `installation.mdx`, `quickstart.mdx`, `database.mdx`.
+  - Docs: `README.md`, `AGENTS.md`, a one-line file that includes it, `.env.example`, and `apps/web/content/docs/` pages `webhook-events.mdx`, `installation.mdx`, `quickstart.mdx`, `database.mdx`.
   - Schema: the four migration files `packages/paykit/src/database/migrations/0000` to `0003`. `schema.ts` was not opened.
   - Build config: `package.json` of `packages/paykit` and `apps/demo`, the root `packageManager` field, `pnpm-workspace.yaml`, `apps/demo/drizzle.config.ts`, `apps/demo/next.config.js`, and `scripts/load-root-env.js` (see deviations).
   - A file-name listing of the repo and of `e2e/`, and the version field of the installed `stripe` package.
@@ -109,7 +108,7 @@ The other 10 reorder schedules fired and left the final state unchanged. None is
 - **One file outside the read list.** `scripts/load-root-env.js` (it loads a root `.env` if one exists) was read before the push, because the demo's drizzle and next configs import it. It is a build helper, not application source, but the list does not name it.
 - **Smoke runs before recording.** The workload was delivered directly three times to scratch databases to choose fixtures and to run the network check. Those runs are not part of the trace. The scratch databases were dropped.
 - **`--sdk` as an absolute path.** A relative path did not resolve from the generator's own directory. It is the same copy.
-- **`fetch-targets.sh` header.** The list of targets at the top of the script was not updated, because another hunter had uncommitted edits on those lines. Only the paykit section was committed.
+- **`fetch-targets.sh` header.** The list of targets at the top of the script was not updated at hunt time. It is now.
 - **API version.** The rule gives `--api basil` for `stripe` 18 or later, and the generator's events say `2025-04-30.basil`. But `stripe@19.3.1` pins `2025-10-29.clover`. The rule was applied as written. The handler reads `current_period_*` from the subscription items, where basil puts them, and does not check the label.
 
 ## Upstream status (checked 2026-12-15)

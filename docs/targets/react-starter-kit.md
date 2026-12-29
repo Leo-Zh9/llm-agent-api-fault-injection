@@ -4,7 +4,6 @@ Blind test: stutter found 4 root causes, all in the library `@better-auth/stripe
 
 **Status (2026-12-29):** not fixed. See [better-auth.md](better-auth.md).
 
-
 | | |
 |---|---|
 | Repo | [kriasoft/react-starter-kit](https://github.com/kriasoft/react-starter-kit), default branch `main` |
@@ -16,7 +15,7 @@ Blind test: stutter found 4 root causes, all in the library `@better-auth/stripe
 
 ## This is a blind result
 
-The repository came from the screener as a name and a pinned SHA. The hunter configured it from its docs, env file and schema only, recorded the frozen workload, hunted, and pushed the results before reading any application source.
+The screen gave only the repository's name and a pinned SHA. The app was configured from its docs, env file and schema, and the results were pushed before any application source was read.
 
 The webhook handler is not in this repository. The app mounts the `@better-auth/stripe` plugin (`apps/api/lib/auth.ts:121-158`) and configures two plans. Every webhook write is done by that plugin, version 1.7.4, as installed by the app's own lockfile. All four root causes below are in that package.
 
@@ -116,7 +115,7 @@ The causes were checked against the running app after reading. Re-running findin
 - **`npx --offline`.** Start and migrate use `npx --offline -y bun@1.4.2`, the same Bun from the same npm source, without a registry lookup per start. During the first manual start, without `--offline`, the npx process held a connection to `104.16.7.34:443` (the npm registry). That was the launcher, not the app.
 - **Network check limits.** It was one delivery of the workload, outside stutter. workerd was covered only by `lsof` polling every 0.2 s, which can miss a very short connection.
 - **Leftover servers.** Two servers started at 18:35, during the recording and the hunt that stopped at the stability check, were still running after the hunt (stutter exited without stopping them). Each had its own database (`r37297_1`, `r37454_1`) and port. They were killed after the hunt.
-- **`-lanes 2`**, because other hunters shared the cluster.
+- **`-lanes 2`**, because other hunts shared the database server.
 
 ## Upstream
 
