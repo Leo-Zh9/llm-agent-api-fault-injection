@@ -37,7 +37,7 @@ const usage = `stutter: find retry bugs by replaying traffic under faults
   stutter bench   [-config targets/minipay/stutter.json] [-out results]
 
 In WORKLOAD, {proxy} is replaced with the recording proxy's base URL.
-Exit codes: 0 no failure found, 1 failure found, 2 tool error.
+Exit codes: 0 no failure found, 1 failure found, 2 no verdict (tool error, or nothing was tested).
 `
 
 func main() {
@@ -212,6 +212,9 @@ func exploreCmd(ctx context.Context, root string, args []string) {
 	}
 	if idx < 0 {
 		fmt.Printf("no fault changed the final state in %d runs (%d fired, %d did not fire, %d diverged)\n", len(outs), fired, len(outs)-fired-diverged, diverged)
+		if fired == 0 {
+			fail(hunt.NothingFired)
+		}
 		return
 	}
 	fmt.Printf("run %d of %d changed the final state; shrinking\n", idx+1, len(scheds))
@@ -290,6 +293,9 @@ func huntCmd(ctx context.Context, root string, args []string) {
 	if len(res.Findings) > 0 || res.Checks.Failed() {
 		exit(1)
 	}
+	if res.Fired() == 0 {
+		fail(hunt.NothingFired)
+	}
 }
 
 func checkCmd(ctx context.Context, root string, args []string) {
@@ -318,9 +324,12 @@ func checkCmd(ctx context.Context, root string, args []string) {
 		must(err)
 		faults = append(faults, pf)
 	}
+	if len(faults) == 0 && cfg.Checks == nil {
+		fail("check needs -fault")
+	}
 	r := &explore.Runner{Cfg: cfg.Replay(env, tpl, extra), Trace: tr, Lanes: 1, Seed: *seed, AllowStatusChanges: *allow}
 	must(r.CheckStable(ctx))
-	failed := 0
+	failed, fired := 0, 0
 	normal := r.Normal(replay.Full(tr).Seqs)
 	for _, d := range normal.Deviations {
 		fmt.Println("fault-free run, model: " + d)
@@ -342,6 +351,9 @@ func checkCmd(ctx context.Context, root string, args []string) {
 			}
 			fmt.Printf("  %s: %s\n", label, strings.Join(o.Why, "; "))
 		}
+		if o.Fired {
+			fired++
+		}
 		if o.Failed || len(o.Violations) > 0 {
 			failed++
 		}
@@ -354,6 +366,9 @@ func checkCmd(ctx context.Context, root string, args []string) {
 	}
 	if failed > 0 {
 		exit(1)
+	}
+	if fired == 0 {
+		fail(hunt.NothingFired)
 	}
 }
 

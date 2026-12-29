@@ -108,6 +108,30 @@ type Tally struct {
 
 const replays = 10
 
+// NothingFired is the error for a run that would otherwise read as a pass.
+const NothingFired = "no fault fired, so nothing was tested: this is not a pass"
+
+// Fired counts the faults that fired and got a verdict.
+func (r *Result) Fired() int {
+	n := 0
+	for _, t := range r.ByType {
+		n += t.Fired
+	}
+	return n
+}
+
+// Redactor takes the credentials in the trace and the config out of text that
+// goes to a report or a log.
+func Redactor(cfg *config.Config, tr []trace.Entry) *trace.Redactor {
+	extra := []string{cfg.Webhooks.Secret}
+	for k, v := range cfg.ResolvedHeaders() {
+		if !trace.PlainHeader(k, cfg.KeyHeader) {
+			extra = append(extra, v)
+		}
+	}
+	return trace.NewRedactor(tr, cfg.KeyHeader, extra...)
+}
+
 // Run hunts one target. The runner must already have a template.
 func Run(ctx context.Context, cfg *config.Config, r *explore.Runner, outDir string, crash bool, say func(string)) (*Result, error) {
 	t0 := time.Now()
@@ -708,6 +732,9 @@ func Markdown(r *Result) string {
 		for _, w := range whys {
 			fmt.Fprintf(&b, "\nNot fired (%s), %s: %s.\n", t, w, strings.Join(r.ByType[t].Why[w], ", "))
 		}
+	}
+	if r.Fired() == 0 {
+		b.WriteString("\n**No fault fired, so nothing was tested. This is not a pass.**\n")
 	}
 	fmt.Fprintf(&b, "\nNo-op reorder pairs (dropping both events leaves the state unchanged, so their pass says nothing about ordering): %d.\n\n", len(r.NoOpPairs))
 	if r.ReorderSkipped != "" {
