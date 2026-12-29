@@ -14,7 +14,10 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: astral-sh/setup-uv@v6
-      - run: make test
+      # Without the miniagent virtualenv the agent-mode tests skip; require them.
+      - run: make miniagent test
+        env:
+          STUTTER_REQUIRE_AGENT: "1"
 
   # Uses the action the way another repository would: stutter checked out into a
   # subfolder, run from the workspace root, against minipay as the service.

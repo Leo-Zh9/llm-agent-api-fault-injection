@@ -6,12 +6,17 @@ usage: scripts/recheck-repro.py <target> <finding-dir> "<SQL that prints the row
 With --state, the repro dir is taken relative to targets/<target>, and it runs twice: once as a
 control and once with the SQL file applied after the fixtures (the state a crash leaves).
 """
-import json, os, random, subprocess, sys, time, urllib.request
+import json, os, random, re, subprocess, sys, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PGBIN = open(f"{ROOT}/.pgbin").read().strip()
 PORT = open(f"{ROOT}/.pgport").read().strip()
 SOCK = f"{ROOT}/.pgsock"
+# The target is third-party code: it does not get the caller's credentials (see internal/target/env.go).
+SECRET = re.compile(
+    r"(ANTHROPIC_|OPENAI_).*|.*_(KEY|KEY_ID|APIKEY|TOKEN|PAT|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIALS)"
+    r"|API_KEY|TOKEN|SECRET|PASSWORD|PGPASSWORD|SSH_AUTH_SOCK|KUBECONFIG|NETRC", re.I)
+ENV = {k: v for k, v in os.environ.items() if not SECRET.fullmatch(k)}
 
 
 def psql(db, sql):
@@ -43,13 +48,13 @@ def run(target, finding, mode, query, state=None):
          "ADDR": f"127.0.0.1:{appport}", "HOST": "127.0.0.1"}
     workdir = os.path.normpath(os.path.join(cfgdir, cfg.get("dir", ".")))
     prep = cfg["prepare"]
-    env = dict(os.environ, **dict(fill(e, m).split("=", 1) for e in prep.get("migrate_env", [])))
+    env = dict(ENV, **dict(fill(e, m).split("=", 1) for e in prep.get("migrate_env", [])))
     subprocess.run(prog([fill(a, m) for a in prep["migrate_cmd"]], cfgdir), cwd=workdir, env=env, check=True, capture_output=True)
     subprocess.run([f"{PGBIN}/psql", "-h", SOCK, "-p", PORT, "-U", "postgres", "-X", "-q", "-d", db, "-f",
                     os.path.join(cfgdir, prep["seed_file"])], check=True, capture_output=True)
     if state is not None and mode == "state":
         subprocess.run([f"{PGBIN}/psql", "-h", SOCK, "-p", PORT, "-U", "postgres", "-X", "-q", "-d", db, "-f", os.path.join(cfgdir, state)], check=True, capture_output=True)
-    env = dict(os.environ, **dict(fill(e, m).split("=", 1) for e in cfg["env"]))
+    env = dict(ENV, **dict(fill(e, m).split("=", 1) for e in cfg["env"]))
     log = open(f"/tmp/recheck-{target}-{mode}.log", "w")
     app = subprocess.Popen(prog([fill(a, m) for a in cfg["start"]], cfgdir), cwd=workdir, env=env, stdout=log, stderr=log, start_new_session=True)
     try:
@@ -62,7 +67,7 @@ def run(target, finding, mode, query, state=None):
             except Exception:
                 time.sleep(0.5)
         script = f"{ROOT}/targets/{target}/{finding}/repro.sh" if state is not None else f"{ROOT}/targets/{target}/hunt/{finding}/repro.sh"
-        out = subprocess.run([script] + ([] if state is not None else [mode]), env=dict(os.environ, BASE_URL=f"http://127.0.0.1:{appport}"),
+        out = subprocess.run([script] + ([] if state is not None else [mode]), env=dict(ENV, BASE_URL=f"http://127.0.0.1:{appport}"),
                              capture_output=True, text=True)
         time.sleep(1)
         return out.stdout.strip().replace("\n", "; "), psql(db, query).replace("\n", " / ")
