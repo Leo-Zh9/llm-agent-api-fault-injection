@@ -224,6 +224,9 @@ echo "stutter hunt exited $code"
 [ "$code" = 0 ] || [ "$code" = 1 ]
 
 stage results
+# The app may swallow the error for a Stripe call the stand-in cannot answer, and
+# then every run skips the same work: that is no result.
+if grep -s unhandled "$OUT/fake-stripe.log"; then exit 1; fi
 R=$OUT/hunt/results.json
 schedules=$(jq '.single_fault_schedules' "$R")
 fired=$(jq '[.by_fault_type[].n_fired] | add // 0' "$R")
