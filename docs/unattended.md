@@ -23,7 +23,7 @@ A push to a branch named `hunt/<target>` runs that target only.
 
 [stripe/sync-engine](targets/sync-engine.md) is no longer run, because upstream removed the webhook server the harness drives. Formance Ledger is in `targets/` but not in the workflow.
 
-open-saas reads subscriptions back from Stripe while handling a webhook. The harness points the Stripe client at [a local stand-in](../targets/open-saas/fake-stripe.mjs) that answers with the final state of every subscription, so it says nothing about races between two of those reads.
+open-saas and react-starter-kit read subscriptions back from Stripe while handling a webhook. The harness points each app's Stripe client at [a local stand-in](../targets/stripe/fake-stripe.mjs) that answers with the final state of every subscription. So for these two apps a pass says nothing about races between two of those reads.
 
 ## Reading results
 
