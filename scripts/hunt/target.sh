@@ -95,10 +95,16 @@ talivia)
 react-starter-kit)
   DIR=react-starter-kit REPO=kriasoft/react-starter-kit
   clone .targets/react-starter-kit https://github.com/$REPO
+  stage patch
+  # The handler reads subscriptions back from Stripe: send those calls to a local stand-in.
+  sed -i 's/new Stripe(config\.secretKey, {/&\n        host: "127.0.0.1", port: 12111, protocol: "http",/' .targets/react-starter-kit/apps/api/lib/stripe.ts
+  grep -q 'port: 12111' .targets/react-starter-kit/apps/api/lib/stripe.ts
   stage build
   (cd .targets/react-starter-kit && npm i -g "bun@$(pm_version 1)" && bun install --frozen-lockfile)
   # Billing moved from users to organizations after the pinned commit, so this
   # has its own config and fixtures.
+  cp targets/react-starter-kit/trace.jsonl .targets/react-starter-kit-events.jsonl
+  node targets/stripe/fake-stripe.mjs .targets/react-starter-kit-events.jsonl 12111 >"$OUT/fake-stripe.log" 2>&1 &
   CFG=stutter-main.json HOOK=/api/auth/stripe/webhook
   SDK=.targets/react-starter-kit/apps/api/node_modules/stripe
   [ -d "$SDK" ] || SDK=.targets/react-starter-kit/node_modules/stripe
@@ -123,7 +129,7 @@ open-saas | open-saas-pr802)
   (cd $APP && wasp install && wasp build &&
     cd .wasp/out/server && npx prisma generate --schema=../db/schema.prisma && npm run bundle)
   cp targets/open-saas/trace.jsonl .targets/open-saas-events.jsonl
-  node targets/open-saas/fake-stripe.mjs .targets/open-saas-events.jsonl 12111 >"$OUT/fake-stripe.log" 2>&1 &
+  node targets/stripe/fake-stripe.mjs .targets/open-saas-events.jsonl 12111 >"$OUT/fake-stripe.log" 2>&1 &
   CFG=stutter-main.json HOOK=/payments-webhook
   SDK=$APP/node_modules/stripe
   [ -d "$SDK" ] || SDK=$APP/.wasp/out/server/node_modules/stripe
@@ -218,6 +224,9 @@ echo "stutter hunt exited $code"
 [ "$code" = 0 ] || [ "$code" = 1 ]
 
 stage results
+# The app may swallow the error for a Stripe call the stand-in cannot answer, and
+# then every run skips the same work: that is no result.
+if grep -s unhandled "$OUT/fake-stripe.log"; then exit 1; fi
 R=$OUT/hunt/results.json
 schedules=$(jq '.single_fault_schedules' "$R")
 fired=$(jq '[.by_fault_type[].n_fired] | add // 0' "$R")
